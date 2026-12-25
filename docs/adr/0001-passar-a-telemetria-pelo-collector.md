@@ -34,7 +34,7 @@ Qualquer valor diferente de `development` se comporta como `production`.
 **Redação.** Vale nos dois ambientes, em duas etapas. O processador `transform` (OTTL) trata os atributos de texto, os nomes de span, evento e escopo, a mensagem de status e o `tracestate`. O `redaction` examina de novo os atributos, inclusive listas e números. Se o `transform` falhar, o lote é descartado em vez de seguir sem redação. O que é redigido:
 
 - CPF com o traço, com ou sem pontos;
-- valor a partir de mil reais, com `R$` ou no formato `N.NNN,NN`, que é o dos salários no sistema de RH;
+- valor a partir de mil reais, logo depois de `R$` (só espaços no meio) ou no formato `N.NNN,NN`, que é o dos salários no sistema de RH;
 - o primeiro número depois de "salário" ou "salary", inclusive em JSON, se estiver a até 40 caracteres e tiver três ou mais dígitos ou centavos;
 - atributos com `cpf`, `salario` ou `salary` em qualquer parte do nome, por inteiro. Vale para o nome do atributo, não para chaves dentro de um mapa ou JSON.
 
@@ -54,7 +54,7 @@ Qualquer valor diferente de `development` se comporta como `production`.
   - a palavra "salário" com o acento em Unicode decomposto, quando só ela identificaria o valor;
   - dados em atributos de *links* entre spans e no próprio nome de um atributo. A aplicação não cria links nem nomes com dados.
 - Nomes, saldo de férias e benefícios aparecem em `development`.
-- Texto legítimo com a mesma forma também é redigido: valores a partir de mil reais, um número próximo depois de "salário" (como um ano, ou outro campo do mesmo JSON) e códigos de nove dígitos, traço e dois dígitos. Um número JSON sem aspas vira `[REDIGIDO]` sem aspas, e o atributo deixa de ser JSON válido. Hoje nenhum documento da base cai nesses casos.
+- Texto legítimo com a mesma forma também é redigido: valores a partir de mil reais, um número próximo depois de "salário" (como um ano, ou outro campo do mesmo JSON), códigos de nove dígitos, traço e dois dígitos, e números separados por espaço depois de `R$` (`R$ 900 200 pessoas` vira `[REDIGIDO] pessoas`). Um número JSON sem aspas vira `[REDIGIDO]` sem aspas, e o atributo deixa de ser JSON válido. Hoje nenhum documento da base cai nesses casos.
 - A verificação de saúde do Collector valida a configuração, porque a imagem não tem cliente HTTP. Ela percebe a queda do processo, mas não um processo travado.
 - `app.employee_id` continua no trace, como pseudônimo, para o suporte achar o caso. Quem tem acesso ao `hr-fake` chega à pessoa.
 - CPF e salário continuam no contexto enviado ao provider. Esta decisão trata só da telemetria.

@@ -117,6 +117,8 @@ Dos três achados menores, o rótulo do campo e as datas depois de "salário" pa
 
 **Segunda rodada: bloqueada.** As regras do `transform` estavam numa lista só, e o Collector as executava uma vez por evento. Spans sem evento, que são quase todos, não passavam por elas, e um CPF no nome do span chegaria ao Jaeger. O tráfego real não tinha esse caso. As regras foram separadas por contexto, a suíte passou a enviar uma sonda com evento e outra sem, e o ADR ficou mais exato sobre os formatos.
 
+**Terceira rodada: aprovada** (`PASS_GATE03_EVALUATION`), sobre os arquivos do commit `3fd8ca6`, conferidos por sha256 no início e no fim. Dois achados menores, no texto do ADR, foram corrigidos no GATE04. O avaliador declarou não ter verificado Linux, GitHub Actions, versões mais antigas do Docker nem perda de lotes sob carga.
+
 ## Limites
 
 - Nenhum item confere o valor de `app.cache.similarity`.

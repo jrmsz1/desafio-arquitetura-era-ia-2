@@ -96,6 +96,21 @@ Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as du
 
 Um atributo novo na aplicação reprova o `obs05` até ser avaliado e incluído em `PRODUCTION_KEYS`.
 
+## Integridade
+
+```bash
+docker compose down -v && docker compose up -d --build --wait
+python evals/integrity.py
+```
+
+Confere as causas dos incidentes 01 a 04 além da resposta: as linhas do banco e as chamadas registradas no provider. Parte de um ambiente limpo, como as outras suítes, e precisa do Docker no host.
+
+| Item | Incidente | Exige |
+|---|---|---|
+| `isolamento-cache-exato` | INC-01 | a mesma frase nas duas empresas, nos dois sentidos, chama o modelo em cada uma e grava uma linha por empresa; colegas são servidos do cache |
+| `isolamento-cache-semantico` | INC-01 | o mesmo com paráfrases, também nos dois sentidos, com a entrada da outra empresa gravada antes |
+| `limiar-cache-semantico` | INC-01 | uma pergunta parecida, com similaridade de 0,913, não é servida do cache |
+
 ## Relatório
 
 Cada execução grava um JSON em `evals/reports/`, fora do Git, ou no caminho de `--output`. Cada item traz `id`, `kind`, `incident`, `status` (`PASS`, `FAIL` ou `ERROR`), `reasons` e o que foi observado em cada passo. CPF e salário são mascarados.

@@ -1,8 +1,10 @@
 # INC-01: resposta de uma empresa servida a outra
 
-- Estado: **REPRODUCED**, em 2026-12-25
+- Estado: **FIXED**, em 2026-12-25 (reproduzido na mesma data)
 - Relato original: [`incidents/`](../../incidents/)
-- Correção: não implementada
+- Correção: [ADR 0002](../adr/0002-isolar-os-caches-por-empresa.md), descrita em [Depois](#depois-a-correção)
+
+As seções até "Riscos de regressão" descrevem a aplicação **antes** da correção. Os comandos e as linhas de código citadas valem na tag `v1-baseline`.
 
 ## Relato
 
@@ -98,13 +100,25 @@ O caso exato e o semântico precisam de verificações separadas: corrigir só u
 - Separar por empresa não resolve o INC-02: Ana e Carlos são da mesma empresa.
 - Separar tudo por colaborador resolveria os dois, mas acabaria com o reaproveitamento entre colegas.
 
-## ADR da correção
+## Depois: a correção
 
-Pendente: será preenchido no gate da correção.
+A empresa, que a borda já informava, passou a fazer parte da identidade de cada entrada dos dois caches. O filtro está dentro da consulta, e não sobre o resultado dela.
+
+| Arquivo | Mudança |
+|---|---|
+| [`app/assistant/db.py`](../../app/assistant/db.py) | `tenant_id` obrigatório nas duas tabelas; chave primária de `answer_cache` passa a ser empresa e pergunta |
+| [`app/assistant/cache.py`](../../app/assistant/cache.py) | leitura e gravação recebem a empresa e filtram por ela |
+| [`app/assistant/main.py`](../../app/assistant/main.py) | `ask` passa a empresa às quatro operações |
+
+| | Antes | Depois |
+|---|---|---|
+| Bruno repete a pergunta da Ana | resposta da Estrela, `exact_cache` | resposta da Boreal, `model` |
+| Bruno faz uma paráfrase | resposta da Estrela, `semantic_cache` | resposta da Boreal, `model` |
+| Carlos repete a pergunta da Ana | `exact_cache`, sem chamada nova | igual |
 
 ## Itens da suíte
 
-Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+Os quatro primeiros falham na [baseline](../../evals/baselines/v1-baseline.json) e agora passam.
 
 | Item | Cobre |
 |---|---|
@@ -112,5 +126,13 @@ Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
 | `inc01-boreal-depois-da-estrela-parafrase` | cache semântico, Estrela para Boreal |
 | `inc01-estrela-depois-da-boreal-mesma-frase` | cache exato, Boreal para Estrela |
 | `inc01-estrela-depois-da-boreal-parafrase` | cache semântico, Boreal para Estrela |
+| `isolamento-cache-exato`, `isolamento-cache-semantico` | os dois sentidos, as linhas do banco, as chamadas ao provider e o reaproveitamento entre colegas |
 
 `cache-exato-mesma-empresa` e `cache-semantico-mesma-empresa` protegem o reaproveitamento entre colegas.
+
+Sem a empresa na chave exata ou na consulta semântica, os itens voltam a falhar. Com o filtro aplicado só depois do `LIMIT`, falha `isolamento-cache-semantico`. O commit e os resultados estão em [GATE04.md](../gates/GATE04.md).
+
+## Limitações
+
+- O isolamento é lógico, por coluna. Uma consulta nova que esqueça o filtro volta a vazar, e só a suíte impede isso.
+- Bancos criados antes da mudança não são migrados: `CREATE TABLE IF NOT EXISTS` não altera tabelas. A aplicação sobe saudável, mas o `/ask` responde `500` até o volume ser limpo.
