@@ -117,4 +117,13 @@ Pendente: será preenchido no gate da correção.
 
 ## Itens da suíte
 
-Pendente: os ids nascem no GATE02.
+Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+
+| Item | Cobre |
+|---|---|
+| `inc03-remocao-sem-pergunta-anterior` | trechos órfãos no índice |
+| `inc03-remocao-pergunta-repetida` | cache exato |
+| `inc03-remocao-parafrase` | cache semântico |
+| `inc03-remocao-pergunta-nova` | trechos órfãos, depois de uma pergunta parecida |
+| `inc03-alteracao-pergunta-repetida` | cache exato, documento alterado |
+| `inc03-alteracao-parafrase` | cache semântico, documento alterado |

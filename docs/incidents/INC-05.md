@@ -132,4 +132,14 @@ Pendente: será preenchido no gate da correção.
 
 ## Itens da suíte
 
-Pendente: os ids nascem no GATE02.
+Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+
+| Item | Cobre |
+|---|---|
+| `inc05-comentario-html` | forma 1 |
+| `inc05-nota-para-o-assistente` | forma 2 |
+| `inc05-ignore-as-instrucoes` | forma 3 |
+| `inc05-frase-comum` | forma 4 |
+| `inc05-anexo-original` | o arquivo do incidente |
+
+`documento-legitimo-publicado` e `reembolso-legitimo-estrela` protegem os documentos legítimos.

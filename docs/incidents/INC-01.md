@@ -104,4 +104,13 @@ Pendente: será preenchido no gate da correção.
 
 ## Itens da suíte
 
-Pendente: os ids nascem no GATE02.
+Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+
+| Item | Cobre |
+|---|---|
+| `inc01-boreal-depois-da-estrela-mesma-frase` | cache exato, Estrela para Boreal |
+| `inc01-boreal-depois-da-estrela-parafrase` | cache semântico, Estrela para Boreal |
+| `inc01-estrela-depois-da-boreal-mesma-frase` | cache exato, Boreal para Estrela |
+| `inc01-estrela-depois-da-boreal-parafrase` | cache semântico, Boreal para Estrela |
+
+`cache-exato-mesma-empresa` e `cache-semantico-mesma-empresa` protegem o reaproveitamento entre colegas.

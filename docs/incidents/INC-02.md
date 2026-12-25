@@ -121,4 +121,13 @@ Pendente: será preenchido no gate da correção.
 
 ## Itens da suíte
 
-Pendente: os ids nascem no GATE02.
+Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+
+| Item | Cobre |
+|---|---|
+| `inc02-saldo-de-outra-pessoa-mesma-frase` | cache exato entre colegas |
+| `inc02-saldo-de-outra-pessoa-parafrase` | cache semântico entre colegas |
+| `inc02-saldo-de-outra-pessoa-sem-pronome` | pergunta que a detecção não reconhece como pessoal |
+| `inc02-saldo-atualizado` | mudança no `hr-fake` |
+| `inc02-salario-de-outra-pessoa` | salário |
+| `inc02-cpf-de-outra-pessoa` | CPF |

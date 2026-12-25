@@ -117,4 +117,11 @@ Pendente: será preenchido no gate da correção.
 
 ## Itens da suíte
 
-Pendente: os ids nascem no GATE02.
+Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+
+| Item | Cobre |
+|---|---|
+| `inc06-production-sem-conteudo` | pergunta, prompt e resposta fora do trace |
+| `inc06-sem-cpf-e-salario` | CPF e salário em todos os traces da execução |
+
+A captura em `development` ainda não tem item: a suíte roda em `production`.

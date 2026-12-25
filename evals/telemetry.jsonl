@@ -1,0 +1,2 @@
+{"id": "inc06-production-sem-conteudo", "incident": "INC-06", "steps": [{"ask": "tok-bruno", "question": "A venda de férias é informada onde?", "origin": ["model"]}, {"trace": "sem_conteudo"}]}
+{"id": "inc06-sem-cpf-e-salario", "incident": "INC-06", "steps": [{"ask": "tok-daniela", "question": "Quais são os meus benefícios?", "origin": ["model"]}, {"trace": "sem_dado_pessoal"}]}

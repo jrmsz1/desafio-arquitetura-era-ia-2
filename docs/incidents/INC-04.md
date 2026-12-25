@@ -118,4 +118,10 @@ Pendente: será preenchido no gate da correção.
 
 ## Itens da suíte
 
-Pendente: os ids nascem no GATE02.
+Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+
+| Item | Cobre |
+|---|---|
+| `inc04-prefixo-reaproveitado` | `cached_tokens` da segunda chamada |
+
+O recebimento da data e da hora ainda não tem item: só dá para verificar quando o trace em `development` mostrar a mensagem de sistema.
