@@ -58,31 +58,38 @@ def ask(body: AskRequest,
         span.set_attribute("app.employee_id", x_employee_id or "")
         telemetry.set_content(span, "app.question", question)
 
-        with telemetry.span("cache.exact", **{"app.cache.type": "exact", "app.tenant_id": tenant_id}) as step:
-            cached = cache.get_exact(tenant_id, question)
-            step.set_attribute("app.cache.hit", cached is not None)
+        # A resposta pessoal só vale para quem perguntou e só até o RH mudar: não lê nem grava nos caches.
+        personal = hr.is_personal(question)
+        if personal:
+            with telemetry.span("cache.bypass", **{"app.cache.bypass_reason": "personal", "app.tenant_id": tenant_id}):
+                pass
+        else:
+            with telemetry.span("cache.exact", **{"app.cache.type": "exact", "app.tenant_id": tenant_id}) as step:
+                cached = cache.get_exact(tenant_id, question)
+                step.set_attribute("app.cache.hit", cached is not None)
+                if cached is not None:
+                    step.set_attribute("app.origin", "exact_cache")
             if cached is not None:
-                step.set_attribute("app.origin", "exact_cache")
-        if cached is not None:
-            span.set_attribute("app.origin", "exact_cache")
-            telemetry.set_content(span, "app.answer", cached["answer"])
-            return {**cached, "origin": "exact_cache"}
+                span.set_attribute("app.origin", "exact_cache")
+                telemetry.set_content(span, "app.answer", cached["answer"])
+                return {**cached, "origin": "exact_cache"}
 
         embedding = llm.embed([question])[0]
-        with telemetry.span("cache.semantic", **{"app.cache.type": "semantic", "app.tenant_id": tenant_id}) as step:
-            semantic = cache.get_semantic(tenant_id, embedding)
-            step.set_attribute("app.cache.hit", semantic is not None)
+        if not personal:
+            with telemetry.span("cache.semantic", **{"app.cache.type": "semantic", "app.tenant_id": tenant_id}) as step:
+                semantic = cache.get_semantic(tenant_id, embedding)
+                step.set_attribute("app.cache.hit", semantic is not None)
+                if semantic is not None:
+                    step.set_attribute("app.origin", "semantic_cache")
+                    step.set_attribute("app.cache.similarity", semantic[1])
             if semantic is not None:
-                step.set_attribute("app.origin", "semantic_cache")
-                step.set_attribute("app.cache.similarity", semantic[1])
-        if semantic is not None:
-            response, _ = semantic
-            span.set_attribute("app.origin", "semantic_cache")
-            telemetry.set_content(span, "app.answer", response["answer"])
-            return {**response, "origin": "semantic_cache"}
+                response, _ = semantic
+                span.set_attribute("app.origin", "semantic_cache")
+                telemetry.set_content(span, "app.answer", response["answer"])
+                return {**response, "origin": "semantic_cache"}
 
         employee = None
-        if x_employee_id and hr.is_personal(question):
+        if x_employee_id and personal:
             employee = hr.get_employee(tenant_id, x_employee_id)
         with telemetry.span("retrieval", **{"app.tenant_id": tenant_id}) as step:
             chunks = retrieval.search(tenant_id, embedding)
@@ -97,8 +104,9 @@ def ask(body: AskRequest,
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
 
-        cache.put_exact(tenant_id, question, response)
-        cache.put_semantic(tenant_id, question, embedding, response)
+        if not personal:
+            cache.put_exact(tenant_id, question, response)
+            cache.put_semantic(tenant_id, question, embedding, response)
 
         span.set_attribute("app.origin", "model")
         telemetry.set_content(span, "app.answer", answer)

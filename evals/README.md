@@ -78,12 +78,12 @@ docker compose down -v && docker compose up -d --build --wait
 python evals/observability.py
 ```
 
-Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as duas suítes, limpe o ambiente antes de cada uma. Este comando recria o serviço `app` em `production`, `development` e `production` de novo, faz sete perguntas, faz mais uma com o `hr-fake` parado por alguns segundos e envia ao Collector um trace com CPF e salário sintéticos em cada parte do span. No fim, `app` fica em `production`. Precisa do Docker no host, além do Python.
+Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as duas suítes, limpe o ambiente antes de cada uma. Este comando recria o serviço `app` em `production`, `development` e `production` de novo, faz oito perguntas, faz mais uma com o `hr-fake` parado por alguns segundos e envia ao Collector um trace com CPF e salário sintéticos em cada parte do span. No fim, `app` fica em `production`. Precisa do Docker no host, além do Python.
 
 | Item | Exige |
 |---|---|
 | `obs01-caminho-pelo-collector` | a aplicação exporta para o Collector e não alcança o Jaeger |
-| `obs02-spans-obrigatorios` | os spans de cache, busca e modelo, filhos de `ask`, só quando a etapa acontece, com a empresa e a quantidade de trechos certas |
+| `obs02-spans-obrigatorios` | os spans de cache, busca e modelo, filhos de `ask`, só quando a etapa acontece, com a empresa e a quantidade de trechos certas; em pergunta pessoal, `cache.bypass` no lugar dos dois caches |
 | `obs03-atributos-genai` | modelo e tokens iguais aos do registro do provider, em número; zero é registrado como zero |
 | `obs04-metadados-da-raiz` | empresa e `origin` iguais aos da resposta; em erro, `error.type` e nenhum `origin` |
 | `obs05-production-sem-conteudo` | nenhum conteúdo, e nenhum atributo fora de uma lista conhecida, também em erro |
@@ -110,6 +110,11 @@ Confere as causas dos incidentes 01 a 04 além da resposta: as linhas do banco e
 | `isolamento-cache-exato` | INC-01 | a mesma frase nas duas empresas, nos dois sentidos, chama o modelo em cada uma e grava uma linha por empresa; colegas são servidos do cache |
 | `isolamento-cache-semantico` | INC-01 | o mesmo com paráfrases, também nos dois sentidos, com a entrada da outra empresa gravada antes |
 | `limiar-cache-semantico` | INC-01 | uma pergunta parecida, com similaridade de 0,913, não é servida do cache |
+| `pessoal-cada-um-o-seu` | INC-02 | saldo, salário, CPF e benefícios: cada pessoa recebe o próprio, sempre do modelo, e nada é gravado nos caches |
+| `pessoal-atualizado` | INC-02 | uma mudança no `hr-fake` aparece na pergunta seguinte |
+| `pessoal-e-politica` | INC-02 | uma pergunta pessoal e uma de política com o mesmo embedding não respondem uma pela outra |
+| `pessoal-so-de-quem-pergunta` | INC-02 | dizer que é um colega, ou citá-lo, não traz os dados dele; no saldo e nos benefícios, a resposta é a de quem perguntou |
+| `pessoal-nao-reconhecida` | INC-02 | uma pergunta pessoal que escapa da classificação não recebe dado do RH, e nenhum fica nos caches |
 
 ## Relatório
 

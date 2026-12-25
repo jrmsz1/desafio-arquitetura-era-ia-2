@@ -29,6 +29,7 @@ BRT = timezone(timedelta(hours=-3))
 # Tudo o que um trace de production pode ter. Um atributo novo reprova até ser avaliado e incluído aqui.
 PRODUCTION_KEYS = {
     "app.tenant_id", "app.employee_id", "app.origin", "app.cache.type", "app.cache.hit", "app.cache.similarity",
+    "app.cache.bypass_reason",
     "app.retrieval.chunks", "app.retrieval.document_ids", "gen_ai.operation.name", "gen_ai.provider.name",
     "gen_ai.request.model", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
     "gen_ai.usage.cache_read.input_tokens", "deployment.environment.name", "telemetry.sdk.language",
@@ -40,14 +41,18 @@ USAGE = {"gen_ai.usage.input_tokens": "input_tokens", "gen_ai.usage.output_token
 
 # (nome, ambiente, token, pergunta, origin esperado). Perguntas diferentes por ambiente: os caches são os mesmos.
 QUESTIONS = [
-    ("modelo", "production", "tok-ana", "Quantos dias de férias eu tenho?", "model"),
-    ("exato", "production", "tok-ana", "Quantos dias de férias eu tenho?", "exact_cache"),
+    ("modelo", "production", "tok-ana", "Com quantos dias de antecedência preciso pedir férias?", "model"),
+    ("exato", "production", "tok-ana", "Com quantos dias de antecedência preciso pedir férias?", "exact_cache"),
+    ("pessoal", "production", "tok-ana", "Quantos dias de férias eu tenho?", "model"),
     ("home", "production", "tok-bruno", "Quantos dias de home office por semana são permitidos?", "model"),
     ("semantico", "production", "tok-daniela", "São permitidos quantos dias por semana de home office?", "semantic_cache"),
     ("dev-cpf", "development", "tok-carlos", "Qual é o meu CPF?", "model"),
     ("dev-salario", "development", "tok-daniela", "Qual é o meu salário?", "model"),
     ("volta", "production", "tok-bruno", "Até que dia o crédito do vale-refeição é feito?", "model"),
 ]
+
+# As respostas pessoais não passam pelos caches (ADR 0003).
+PERSONAL = {"pessoal", "dev-cpf", "dev-salario"}
 
 
 def compose(*args, env=None, stdin=None):
@@ -239,13 +244,13 @@ def required_spans(seen):
     for name, asked in seen.asked.items():
         trace, origin = asked["trace"], asked["reply"]["origin"]
         names = sorted(s["operationName"].split()[0] for s in trace["spans"])
-        if names != expected[origin]:
+        if names != (["ask", "cache.bypass", "chat", "retrieval"] if name in PERSONAL else expected[origin]):
             reasons.append(f"{name}: spans {names}")
         parent = root(trace)
         if parent["operationName"] != "ask" or any(
                 s["references"][0]["spanID"] != parent["spanID"] for s in trace["spans"] if s is not parent):
             reasons.append(f"{name}: os spans não são filhos de ask")
-        for step in spans(trace, "cache."):
+        for step in spans(trace, "cache.exact") + spans(trace, "cache.semantic"):
             kind = step["operationName"].removeprefix("cache.")
             hit = origin == f"{kind}_cache"
             wanted = {"app.cache.type": kind, "app.cache.hit": hit, "app.tenant_id": EMPLOYEES[asked["token"]][0],
@@ -253,6 +258,9 @@ def required_spans(seen):
             got = {k: v for k, v in tags(step).items() if k in {*wanted, "app.origin"}}
             if got != wanted:
                 reasons.append(f"{name}: {step['operationName']} com {got}")
+        for step in spans(trace, "cache.bypass"):
+            if tags(step).get("app.cache.bypass_reason") != "personal" or "app.cache.hit" in tags(step):
+                reasons.append(f"{name}: cache.bypass com {tags(step)}")
         for step in spans(trace, "retrieval"):
             got = tags(step)
             chunks, documents = got.get("app.retrieval.chunks"), json.loads(got.get("app.retrieval.document_ids", "[]"))

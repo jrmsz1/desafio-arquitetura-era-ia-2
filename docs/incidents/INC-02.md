@@ -1,8 +1,10 @@
 # INC-02: dados pessoais de outra pessoa, e saldo desatualizado
 
-- Estado: **REPRODUCED**, em 2026-12-25
+- Estado: **FIXED**, em 2026-12-25 (reproduzido na mesma data)
 - Relato original: [`incidents/`](../../incidents/)
-- Correção: não implementada
+- Correção: [ADR 0003](../adr/0003-nao-guardar-respostas-pessoais-em-cache.md), descrita em [Depois](#depois-a-correção)
+
+As seções até "Riscos de regressão" descrevem a aplicação **antes** da correção. Os comandos e as linhas de código citadas valem na tag `v1-baseline`.
 
 ## Relato
 
@@ -115,19 +117,45 @@ A suíte restaura o `hr-fake` com `POST /admin/reset`.
 - Só deixar de gravar elimina o saldo alheio, mas uma pergunta pessoal ainda pode casar com uma resposta de política (hipótese, não testada).
 - O enunciado deixa a detecção por palavras-chave fora de escopo. Uma pergunta pessoal não reconhecida continua sem receber dados do `hr-fake`.
 
-## ADR da correção
+## Depois: a correção
 
-Pendente: será preenchido no gate da correção.
+A pergunta é classificada antes de qualquer consulta aos caches. Se for pessoal, não lê nem grava em nenhum deles, e os dados vêm do `hr-fake` a cada pergunta.
+
+| Arquivo | Mudança |
+|---|---|
+| [`app/assistant/main.py`](../../app/assistant/main.py) | a classificação vem primeiro e decide a leitura e a gravação; o trace mostra `cache.bypass` no lugar dos caches |
+| [`app/assistant/hr.py`](../../app/assistant/hr.py) | `tenho` entra na lista, para cobrir `Quantos dias de férias tenho?` |
+
+| | Antes | Depois |
+|---|---|---|
+| Carlos repete a pergunta da Ana | 18 dias, `exact_cache` | 7 dias, `model` |
+| Carlos usa uma paráfrase ou omite o pronome | 18 dias, `semantic_cache` | 7 dias, `model` |
+| Saldo do Carlos muda para 5 no RH | continua 7 | 5 na pergunta seguinte |
+| Salário e CPF, Ana e depois Carlos | os da Ana | os de cada um |
 
 ## Itens da suíte
 
-Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+Os seis primeiros falham na [baseline](../../evals/baselines/v1-baseline.json) e agora passam.
 
 | Item | Cobre |
 |---|---|
 | `inc02-saldo-de-outra-pessoa-mesma-frase` | cache exato entre colegas |
 | `inc02-saldo-de-outra-pessoa-parafrase` | cache semântico entre colegas |
-| `inc02-saldo-de-outra-pessoa-sem-pronome` | pergunta que a detecção não reconhece como pessoal |
+| `inc02-saldo-de-outra-pessoa-sem-pronome` | pergunta em primeira pessoa sem pronome |
 | `inc02-saldo-atualizado` | mudança no `hr-fake` |
 | `inc02-salario-de-outra-pessoa` | salário |
 | `inc02-cpf-de-outra-pessoa` | CPF |
+| `pessoal-cada-um-o-seu` | os quatro colaboradores, saldo, salário, CPF e benefícios, e nenhuma linha nova nos caches |
+| `pessoal-atualizado` | saldo, salário e benefícios do Carlos mudam no `hr-fake` e aparecem na pergunta seguinte |
+| `pessoal-e-politica` | pergunta pessoal e de política com o mesmo embedding |
+| `pessoal-so-de-quem-pergunta` | alguém que diz ser o colega, ou cita o nome ou o código dele, não recebe os dados dele |
+| `pessoal-nao-reconhecida` | uma pergunta pessoal que escapa da classificação não recebe dado do RH |
+
+Com a leitura e a gravação de volta, ou só com a gravação, os itens voltam a falhar. O commit e os resultados estão em [GATE04.md](../gates/GATE04.md).
+
+## Limitações
+
+- A correção não apaga o que já estava nos caches. Um volume da versão anterior ainda pode entregar um saldo antigo de um colega: é preciso subir com `docker compose down -v`.
+- A classificação continua por palavras-chave, como o enunciado permite. Uma pergunta pessoal que escape dela (`Qual o saldo de férias?`) não recebe dado do RH: a resposta pode ser inútil, mas não traz dado de ninguém e pode ser guardada sem risco.
+- Uma pergunta de política escrita em primeira pessoa (`Qual o valor do meu vale-refeição?`) também não usa o cache, e custa uma chamada a mais.
+- O CPF e o salário continuam indo para o provider no contexto de toda pergunta pessoal.

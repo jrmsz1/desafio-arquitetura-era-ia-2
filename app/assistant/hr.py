@@ -8,7 +8,9 @@ from . import config
 
 _client = httpx.Client(base_url=config.HR_BASE_URL, timeout=5.0)
 
-PERSONAL = re.compile(r"\b(eu|meu|minha|meus|minhas)\b", re.IGNORECASE)
+# "tenho" cobre a primeira pessoa sem pronome. Uma pergunta pessoal que escape daqui não recebe dado do RH, e
+# por isso a resposta dela também não tem o que vazar.
+PERSONAL = re.compile(r"\b(eu|meu|minha|meus|minhas|tenho)\b", re.IGNORECASE)
 
 
 def is_personal(question: str) -> bool:
