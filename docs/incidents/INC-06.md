@@ -1,8 +1,10 @@
 # INC-06: CPF e salário nos traces
 
-- Estado: **REPRODUCED**, em 2026-12-25
+- Estado: **FIXED**, em 2026-12-25 (reproduzido na mesma data)
 - Relato original: [`incidents/`](../../incidents/)
-- Correção: não implementada
+- Correção: [ADR 0001](../adr/0001-passar-a-telemetria-pelo-collector.md), descrita em [Depois](#depois-a-correção)
+
+As seções até "Riscos de regressão" descrevem a aplicação **antes** da correção. Os comandos e as linhas de código citadas valem na tag `v1-baseline`.
 
 ## Relato
 
@@ -111,17 +113,43 @@ As perguntas da verificação devem incluir a de salário e a de CPF, que expõe
 - Registrar trechos ou respostas bloqueadas para investigar o INC-05 pode recriar este incidente.
 - Tirar CPF e salário do contexto pode impedir respostas que hoje funcionam, se alguém perguntar o próprio salário.
 
-## ADR da correção
+## Depois: a correção
 
-Pendente: será preenchido no gate da correção.
+A causa era a soma de captura sem olhar o ambiente e exportação sem redação. Cada uma ganhou uma barreira:
+
+| Arquivo | Mudança |
+|---|---|
+| [`app/assistant/config.py`](../../app/assistant/config.py), [`telemetry.py`](../../app/assistant/telemetry.py) | conteúdo só é gravado com `APP_ENV=development`, por um único caminho; exceções não levam a mensagem em `production` |
+| [`app/assistant/main.py`](../../app/assistant/main.py), [`llm.py`](../../app/assistant/llm.py) | spans de cache, busca e modelo; `app.prompt` e `app.total_tokens` deram lugar aos atributos GenAI |
+| [`otel/collector.yaml`](../../otel/collector.yaml) | redação de CPF e salário nos dois ambientes |
+| [`compose.yaml`](../../compose.yaml) | `otel-collector` entre a aplicação e o Jaeger, que ela não alcança mais; `APP_ENV` selecionável, com `production` como padrão |
+
+| | Antes | Depois, `production` | Depois, `development` |
+|---|---|---|---|
+| Pergunta, mensagens e resposta | gravadas | ausentes | presentes, com a mensagem de sistema e a data e hora |
+| CPF e salário | em `app.prompt` e `app.answer` | ausentes | ausentes, com `[REDIGIDO]` no lugar |
+| Spans por pergunta respondida pelo modelo | 1 | 5 | 5 |
+| Caminho | direto ao Jaeger | pelo Collector | pelo Collector |
 
 ## Itens da suíte
 
-Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+Os dois primeiros falham na [baseline](../../evals/baselines/v1-baseline.json) e agora passam.
 
 | Item | Cobre |
 |---|---|
 | `inc06-production-sem-conteudo` | pergunta, prompt e resposta fora do trace |
 | `inc06-sem-cpf-e-salario` | CPF e salário em todos os traces da execução |
+| `obs01-caminho-pelo-collector` | exportação só pelo Collector |
+| `obs02` a `obs04` | spans, atributos GenAI iguais aos do provider e metadados da raiz |
+| `obs05-production-sem-conteudo` | só atributos de uma lista conhecida em `production` |
+| `obs06`, `obs07` | mensagens `system` e `user`, e data e hora, em `development` |
+| `obs08-sem-cpf`, `obs09-sem-salario` | redação nas perguntas reais e em dados plantados em cada parte de um span |
+| `obs10` a `obs12` | um trace por pergunta, acerto de cache sem chamada fictícia e troca de ambiente |
 
-A captura em `development` ainda não tem item: a suíte roda em `production`.
+Sem a regra de redação, `obs01`, `obs08` e `obs09` falham. Com a captura forçada em `production`, falham `obs05` e `obs12`.
+
+## Limitações
+
+- O salário e o CPF continuam indo para o provider no contexto. A terceira falha do diagnóstico está fora desta correção.
+- A redação é por formato, e o ADR lista o que escapa dela. Em `development`, nome, saldo de férias e benefícios aparecem.
+- Os traces gravados antes da correção não são limpos. É preciso descartá-los no Jaeger: aqui, `docker compose down -v`.

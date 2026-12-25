@@ -1,0 +1,65 @@
+# Única saída da telemetria: a aplicação exporta para cá, e só daqui os traces vão para o Jaeger.
+# CPF e salário são redigidos antes de sair, em qualquer ambiente. O alcance e as lacunas estão no ADR 0001.
+#
+# `$$` é um `$` literal: o Collector expande `$` como variável de ambiente.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # 1. Número perto da palavra "salário", preservando a palavra. 2. Campos de texto que não são atributos.
+  transform:
+    error_mode: propagate  # na dúvida, o lote é descartado em vez de sair sem redação
+    trace_statements:
+      # Um grupo por contexto: numa lista só, tudo rodaria uma vez por evento, e nada em spans sem evento.
+      - statements:
+          - 'replace_all_patterns(resource.attributes, "value", "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+      - statements:
+          - 'replace_all_patterns(scope.attributes, "value", "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(scope.name, "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(scope.name, "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}|R\\$$[\\s\\x{00A0}]*\\d{1,3}(?:[.,\\s\\x{00A0}]\\d{3})+(?:[.,]\\d{2})?|R\\$$[\\s\\x{00A0}]*\\d{4,}(?:[.,]\\d{2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}", "[REDIGIDO]")'
+          - 'replace_pattern(scope.version, "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(scope.version, "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}|R\\$$[\\s\\x{00A0}]*\\d{1,3}(?:[.,\\s\\x{00A0}]\\d{3})+(?:[.,]\\d{2})?|R\\$$[\\s\\x{00A0}]*\\d{4,}(?:[.,]\\d{2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}", "[REDIGIDO]")'
+      - statements:
+          - 'replace_all_patterns(span.attributes, "value", "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(span.name, "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(span.name, "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}|R\\$$[\\s\\x{00A0}]*\\d{1,3}(?:[.,\\s\\x{00A0}]\\d{3})+(?:[.,]\\d{2})?|R\\$$[\\s\\x{00A0}]*\\d{4,}(?:[.,]\\d{2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}", "[REDIGIDO]")'
+          - 'replace_pattern(span.status.message, "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(span.status.message, "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}|R\\$$[\\s\\x{00A0}]*\\d{1,3}(?:[.,\\s\\x{00A0}]\\d{3})+(?:[.,]\\d{2})?|R\\$$[\\s\\x{00A0}]*\\d{4,}(?:[.,]\\d{2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}", "[REDIGIDO]")'
+          - 'replace_pattern(span.trace_state, "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(span.trace_state, "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}|R\\$$[\\s\\x{00A0}]*\\d{1,3}(?:[.,\\s\\x{00A0}]\\d{3})+(?:[.,]\\d{2})?|R\\$$[\\s\\x{00A0}]*\\d{4,}(?:[.,]\\d{2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}", "[REDIGIDO]")'
+      - statements:
+          - 'replace_all_patterns(spanevent.attributes, "value", "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(spanevent.name, "((?i:sal[aá]rio|sal\\\\+u00[ec]1rio|salary)(?:\\D|\\\\+u[0-9a-fA-F]{4}){0,40}?)(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+[.,]\\d{2}|\\d{3,})", "$${1}[REDIGIDO]")'
+          - 'replace_pattern(spanevent.name, "\\d{3}\\.?\\d{3}\\.?\\d{3}-\\d{2}|R\\$$[\\s\\x{00A0}]*\\d{1,3}(?:[.,\\s\\x{00A0}]\\d{3})+(?:[.,]\\d{2})?|R\\$$[\\s\\x{00A0}]*\\d{4,}(?:[.,]\\d{2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}", "[REDIGIDO]")'
+
+  # Atributos do recurso, do escopo, dos spans e dos eventos. Ao contrário do OTTL, examina listas e números.
+  redaction:
+    allow_all_keys: true
+    redact_all_types: true
+    summary: silent
+    masking_string: "[REDIGIDO]"
+    blocked_values:
+      # CPF, com ou sem pontos.
+      - '\d{3}\.?\d{3}\.?\d{3}-\d{2}'
+      # Valor em reais a partir de mil: a forma de todo salário no sistema de RH, e variações dela.
+      - 'R\$$[\s\x{00A0}]*\d{1,3}(?:[.,\s\x{00A0}]\d{3})+(?:[.,]\d{2})?|R\$$[\s\x{00A0}]*\d{4,}(?:[.,]\d{2})?|\d{1,3}(?:\.\d{3})+,\d{2}'
+      # Número perto da palavra "salário" em listas e mapas, que o processador acima não examina.
+      - '((?i:sal[aá]rio|sal\\+u00[ec]1rio|salary)(?:\D|\\+u[0-9a-fA-F]{4}){0,40}?)(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+[.,]\d{2}|\d{3,})'
+    # Atributos que se declaram sensíveis pelo nome são mascarados inteiros.
+    blocked_key_patterns:
+      - '(?i)cpf|sal[aá]rio|salary'
+
+exporters:
+  otlp_http:
+    endpoint: http://jaeger:4318
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [transform, redaction]
+      exporters: [otlp_http]

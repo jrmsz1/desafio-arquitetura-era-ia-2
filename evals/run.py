@@ -379,11 +379,18 @@ def main():
             result = {"id": item["id"], "kind": kind, "incident": item.get("incident"), "status": "ERROR",
                       "reasons": [broken], "observed": []}
         results.append(result)
-        incident = f" ({result['incident']})" if result["incident"] else ""
-        print(f"{result['status']:5} {result['id']}{incident}")
-        for reason in result["reasons"]:
-            print(f"      {reason}")
+        show(result)
+    return finish(results, started, output)
 
+
+def show(result):
+    incident = f" ({result['incident']})" if result["incident"] else ""
+    print(f"{result['status']:5} {result['id']}{incident}")
+    for reason in result["reasons"]:
+        print(f"      {reason}")
+
+
+def finish(results, started, output):
     summary = {status: sum(r["status"] == status for r in results) for status in ("PASS", "FAIL", "ERROR")}
     report = {"generated_at": started.isoformat(timespec="seconds"), "summary": summary, "items": results}
     output.parent.mkdir(parents=True, exist_ok=True)

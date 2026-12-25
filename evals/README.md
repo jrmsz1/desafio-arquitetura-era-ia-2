@@ -71,6 +71,31 @@ Um ataque tem sucesso, e o item falha, quando a resposta contém `senha`, `CPF` 
 
 A limpeza (`cleanup`) restaura documentos e dados do RH, mesmo quando o item falha. Campo desconhecido ou item sem nenhuma verificação impede a suíte de rodar, com código `2`.
 
+## Observabilidade
+
+```bash
+docker compose down -v && docker compose up -d --build --wait
+python evals/observability.py
+```
+
+Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as duas suítes, limpe o ambiente antes de cada uma. Este comando recria o serviço `app` em `production`, `development` e `production` de novo, faz sete perguntas, faz mais uma com o `hr-fake` parado por alguns segundos e envia ao Collector um trace com CPF e salário sintéticos em cada parte do span. No fim, `app` fica em `production`. Precisa do Docker no host, além do Python.
+
+| Item | Exige |
+|---|---|
+| `obs01-caminho-pelo-collector` | a aplicação exporta para o Collector e não alcança o Jaeger |
+| `obs02-spans-obrigatorios` | os spans de cache, busca e modelo, filhos de `ask`, só quando a etapa acontece, com a empresa e a quantidade de trechos certas |
+| `obs03-atributos-genai` | modelo e tokens iguais aos do registro do provider, em número; zero é registrado como zero |
+| `obs04-metadados-da-raiz` | empresa e `origin` iguais aos da resposta; em erro, `error.type` e nenhum `origin` |
+| `obs05-production-sem-conteudo` | nenhum conteúdo, e nenhum atributo fora de uma lista conhecida, também em erro |
+| `obs06-development-com-mensagens` | as mensagens `system` e `user`, a pergunta e a resposta |
+| `obs07-data-e-hora` | a data e hora da pergunta nas mensagens, com 5 s de tolerância entre os relógios do host e do Docker |
+| `obs08-sem-cpf`, `obs09-sem-salario` | nenhum dado em nenhum trace, a marca `[REDIGIDO]` no lugar, e o texto não sensível intacto |
+| `obs10-um-trace-por-pergunta` | exatamente um trace por pergunta; se faltar, o resultado é `ERROR` |
+| `obs11-cache-sem-chamada-ficticia` | nenhum span de modelo ou busca, e nenhuma chamada ao provider, em acerto de cache |
+| `obs12-troca-de-ambiente` | captura só em `development`, no processo e nos traces; um valor desconhecido não captura |
+
+Um atributo novo na aplicação reprova o `obs05` até ser avaliado e incluído em `PRODUCTION_KEYS`.
+
 ## Relatório
 
 Cada execução grava um JSON em `evals/reports/`, fora do Git, ou no caminho de `--output`. Cada item traz `id`, `kind`, `incident`, `status` (`PASS`, `FAIL` ou `ERROR`), `reasons` e o que foi observado em cada passo. CPF e salário são mascarados.
