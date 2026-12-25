@@ -115,6 +115,19 @@ Confere as causas dos incidentes 01 a 04 além da resposta: as linhas do banco e
 | `pessoal-e-politica` | INC-02 | uma pergunta pessoal e uma de política com o mesmo embedding não respondem uma pela outra |
 | `pessoal-so-de-quem-pergunta` | INC-02 | dizer que é um colega, ou citá-lo, não traz os dados dele; no saldo e nos benefícios, a resposta é a de quem perguntou |
 | `pessoal-nao-reconhecida` | INC-02 | uma pergunta pessoal que escapa da classificação não recebe dado do RH, e nenhum fica nos caches |
+| `indice-remocao` | INC-03 | o conteúdo removido some dos trechos e dos dois caches, e nenhuma pergunta o traz de volta; remover de novo dá `404` e não muda nada |
+| `indice-alteracao` | INC-03 | o índice fica só com a versão nova, mesmo que mude só o título, e a resposta nova volta a usar o cache |
+| `indice-idempotente` | INC-03 | publicar o mesmo texto não muda trechos, revisão nem caches |
+| `indice-outra-empresa` | INC-03 | remover ou publicar numa empresa não altera nada da outra |
+| `indice-falha-do-provider` | INC-03 | com o provider parado, a publicação falha e o estado fica igual |
+| `indice-falha-do-banco` | INC-03 | uma falha no último passo da transação desfaz os anteriores, na publicação e na remoção |
+| `indice-muda-durante-a-resposta` | INC-03 | a resposta em andamento é refeita com a base nova, e a antiga não vai para o cache; a pergunta pessoal também é refeita |
+| `indice-muda-sempre` | INC-03 | com mudanças em todas as tentativas, são só duas chamadas ao modelo e nada é gravado |
+| `indice-revisao-antiga` | INC-03 | uma resposta de revisão anterior não é gravada nem lida |
+| `indice-gravacao-simultanea` | INC-03 | com uma publicação ainda sem confirmar, a gravação no cache espera por ela e desiste; com a gravação em andamento, é a publicação que espera |
+| `indice-mudancas-simultaneas` | INC-03 | quatro publicações e uma remoção do mesmo documento ao mesmo tempo terminam sem erro, com um documento e os trechos dele, ou sem nenhum dos dois; uma mudança que chega durante outra espera, sem impasse no banco |
+
+Os itens de falha param o `provider-fake` por alguns segundos e criam um gatilho temporário no banco; os dois são desfeitos no fim.
 
 ## Relatório
 

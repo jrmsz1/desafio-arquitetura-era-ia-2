@@ -26,6 +26,7 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 | Início | 17 | 22 | 0 | |
 | INC-01 | 21 | 18 | 0 | os quatro `inc01-*` |
 | INC-02 | 27 | 12 | 0 | os seis `inc02-*` |
+| INC-03 | 33 | 6 | 0 | os seis `inc03-*` |
 
 ## INC-01
 
@@ -46,6 +47,7 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 
 ## INC-02
 
+- Commit: `c461390572842181c08e4384fd2ac05fd0f9ce87`.
 - Decisão: [ADR 0003](../adr/0003-nao-guardar-respostas-pessoais-em-cache.md). Relatório: [INC-02](../incidents/INC-02.md).
 - `evals/observability.py`: 12 PASS. `evals/integrity.py`: 8 PASS.
 - **Adaptação em `evals/observability.py`:** a pergunta que exigia `exact_cache` era pessoal, o que a política nova impede. Foi trocada por uma de política, e a pessoal continua, agora esperando `model`. O `obs02` passou a exigir `cache.bypass` nas perguntas pessoais, e `app.cache.bypass_reason` entrou na lista de `production`: tem só o valor `personal`. Nenhum id mudou.
@@ -59,3 +61,24 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 | Raiz do trace com `model` em acerto exato | falha `obs04-metadados-da-raiz` |
 
 **Avaliação independente.** A primeira rodada bloqueou. O código estava certo em ambiente limpo, mas os dois defeitos com dados do RH na tabela passavam por `run.py` e `integrity.py`: os itens não testavam a identidade nem a pergunta não reconhecida. Os documentos também não avisavam que respostas gravadas antes da correção continuam nos caches. A segunda bloqueou porque o item novo só detectava saldo e benefícios: as perguntas de salário, CPF e nome foram trocadas por outras que o simulador responderia com o dado. A terceira aprovou (`PASS_INC02`); esta frase é a única mudança posterior a ela.
+
+## INC-03
+
+- Decisão: [ADR 0004](../adr/0004-publicar-documento-indice-e-caches-numa-transacao.md). Relatório: [INC-03](../incidents/INC-03.md).
+- `evals/observability.py`: 12 PASS. `evals/integrity.py`: 19 PASS.
+
+| Versão com defeito, em cópia descartável | Resultado |
+|---|---|
+| Caches sem limpeza e sem conferir a revisão na leitura | falham os itens de remoção, alteração, falha do banco, mudança durante a resposta (os dois) e revisão antiga |
+| Trechos do documento removido preservados | falha `indice-remocao` |
+| Publicação sem transação | falha `indice-falha-do-banco` |
+| Limpeza dos caches de todas as empresas, na remoção e na publicação ou só na publicação | falha `indice-outra-empresa` |
+| Um dos caches lido sem conferir a revisão (uma versão para cada) | falha `indice-revisao-antiga` |
+| Gravação no cache sem travar a revisão, ou fora de uma transação | falha `indice-gravacao-simultanea` |
+| Remoção com `404` que limpa os caches e muda a revisão | falha `indice-remocao` |
+| Mudança só de título ignorada | falha `indice-alteracao` |
+| Remoção que trava o documento antes da revisão | falha `indice-mudancas-simultaneas` |
+| Pergunta pessoal sem nova tentativa | falha `indice-muda-durante-a-resposta` |
+| Sem refazer a resposta e com gravação incondicional | falham `indice-muda-durante-a-resposta`, `indice-revisao-antiga` e `indice-gravacao-simultanea`; `indice-muda-sempre` dá `ERROR`, porque a segunda chamada ao modelo não acontece |
+
+**Avaliação independente.** A primeira rodada bloqueou, sem achar defeito na aplicação: `indice-outra-empresa` só testava a remoção, o ADR 0004 contava errado as consultas à revisão, e a última linha desta tabela estava incompleta. Além disso, três casos sem cobrança na suíte ganharam uma: a gravação no cache fora de uma transação, o `404` e a mudança só de título. A segunda aprovou (`PASS_INC03`); esta frase é a única mudança posterior a ela.

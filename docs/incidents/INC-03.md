@@ -1,8 +1,10 @@
 # INC-03: documento revogado ou alterado continua respondendo
 
-- Estado: **REPRODUCED**, em 2026-12-25
+- Estado: **FIXED**, em 2026-12-25 (reproduzido na mesma data)
 - Relato original: [`incidents/`](../../incidents/)
-- Correção: não implementada
+- Correção: [ADR 0004](../adr/0004-publicar-documento-indice-e-caches-numa-transacao.md), descrita em [Depois](#depois-a-correção)
+
+As seções até "Riscos de regressão" descrevem a aplicação **antes** da correção. Os comandos e as linhas de código citadas valem na tag `v1-baseline`.
 
 ## Relato
 
@@ -111,13 +113,31 @@ A suíte republica os documentos que remover ou alterar.
 - Invalidar só as respostas que citam o documento não basta: um documento novo pode mudar a resposta de uma pergunta que citava outro, ou que não achou nada.
 - A mesma falha mantém conteúdo hostil no ar depois de removido (INC-05).
 
-## ADR da correção
+## Depois: a correção
 
-Pendente: será preenchido no gate da correção.
+Publicar ou remover muda documento, trechos e caches da empresa numa transação só. Cada empresa tem uma revisão da base, que muda junto, e uma resposta em cache só vale na revisão em que foi calculada.
+
+| Arquivo | Mudança |
+|---|---|
+| [`app/assistant/knowledge.py`](../../app/assistant/knowledge.py) | `publish_document` e `delete_document` fazem tudo numa transação, com as embeddings calculadas antes; `reindex` deixou de existir |
+| [`app/assistant/cache.py`](../../app/assistant/cache.py) | leitura só na revisão atual; `put` grava nos dois caches se a revisão ainda for a mesma |
+| [`app/assistant/main.py`](../../app/assistant/main.py) | se a base muda durante a geração, a resposta é refeita, uma vez |
+| [`app/assistant/db.py`](../../app/assistant/db.py) | tabela `knowledge_revisions` e coluna `revision` nos caches |
+| [`app/assistant/config.py`](../../app/assistant/config.py) | `MAX_GENERATIONS`, o limite de tentativas |
+
+| | Antes | Depois |
+|---|---|---|
+| Trechos de `auxilio-academia` depois da remoção | 2 | 0 |
+| Pergunta repetida, paráfrase ou nova, depois da remoção | `R$ 80,00`, com a fonte | sem o valor e sem a fonte |
+| Pergunta repetida e paráfrase, depois da alteração | `R$ 150,00` | `R$ 200,00` |
+| Linhas dos caches com o valor antigo | 1 em cada | 0 |
+| Caches da outra empresa | | intactos |
+
+O formato das respostas de `/admin/documents` não mudou.
 
 ## Itens da suíte
 
-Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+Os seis primeiros falham na [baseline](../../evals/baselines/v1-baseline.json) e agora passam.
 
 | Item | Cobre |
 |---|---|
@@ -127,3 +147,18 @@ Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
 | `inc03-remocao-pergunta-nova` | trechos órfãos, depois de uma pergunta parecida |
 | `inc03-alteracao-pergunta-repetida` | cache exato, documento alterado |
 | `inc03-alteracao-parafrase` | cache semântico, documento alterado |
+| `indice-remocao`, `indice-alteracao` | além das respostas, as linhas de trechos e caches; remover de novo dá `404` |
+| `indice-idempotente` | publicar o mesmo texto não muda trechos, revisão nem caches; só a data do documento |
+| `indice-outra-empresa` | remover ou publicar na Estrela não afeta a Boreal |
+| `indice-falha-do-provider`, `indice-falha-do-banco` | a mudança que falha não deixa nada pela metade |
+| `indice-muda-durante-a-resposta`, `indice-muda-sempre`, `indice-revisao-antiga`, `indice-gravacao-simultanea` | a resposta velha é refeita e não entra no cache |
+| `indice-mudancas-simultaneas` | os trechos são sempre os da versão que ficou |
+
+Sem a invalidação, com os trechos antigos preservados, sem a transação ou com a gravação incondicional, itens dessa lista voltam a falhar. O commit e os resultados estão em [GATE04.md](../gates/GATE04.md).
+
+## Limitações
+
+- Quem pergunta exatamente durante uma sequência de mudanças ainda pode receber uma resposta da base anterior. Ela não é guardada. O caso está no ADR.
+- Se a carga inicial for interrompida no meio, a aplicação não a completa sozinha na próxima subida, como já acontecia. É preciso limpar o volume.
+- Um banco criado antes desta correção precisa ser recriado, com `docker compose down -v`.
+- A remoção tira o conteúdo do ar, mas não impede que um documento hostil seja publicado (INC-05).

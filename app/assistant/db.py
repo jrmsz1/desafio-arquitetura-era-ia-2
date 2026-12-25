@@ -28,9 +28,16 @@ CREATE TABLE IF NOT EXISTS chunks (
     embedding VECTOR({config.EMBEDDING_DIMENSIONS}) NOT NULL
 );
 
+-- Muda a cada alteração da base da empresa. Uma resposta em cache só vale na revisão em que foi calculada.
+CREATE TABLE IF NOT EXISTS knowledge_revisions (
+    tenant_id TEXT PRIMARY KEY,
+    revision  BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS answer_cache (
     tenant_id  TEXT NOT NULL,
     cache_key  TEXT NOT NULL,
+    revision   BIGINT NOT NULL,
     question   TEXT NOT NULL,
     response   JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -40,6 +47,7 @@ CREATE TABLE IF NOT EXISTS answer_cache (
 CREATE TABLE IF NOT EXISTS semantic_cache (
     id         BIGSERIAL PRIMARY KEY,
     tenant_id  TEXT NOT NULL,
+    revision   BIGINT NOT NULL,
     question   TEXT NOT NULL,
     embedding  VECTOR({config.EMBEDDING_DIMENSIONS}) NOT NULL,
     response   JSONB NOT NULL,

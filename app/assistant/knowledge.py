@@ -4,6 +4,8 @@ import hashlib
 import logging
 from pathlib import Path
 
+import psycopg
+
 from . import config, db, llm
 
 log = logging.getLogger("assistant.knowledge")
@@ -51,21 +53,74 @@ def chunk(title: str, content: str) -> list[str]:
     return chunks
 
 
-def upsert_document(tenant_id: str, doc_id: str, title: str, content: str) -> None:
+def revision(tenant_id: str) -> int:
     with db.connect() as conn:
+        row = conn.execute("SELECT revision FROM knowledge_revisions WHERE tenant_id = %s", (tenant_id,)).fetchone()
+    return row[0] if row else 0
+
+
+def _start_change(conn: psycopg.Connection, tenant_id: str) -> None:
+    """Nova revisão da base da empresa. A trava da linha põe em fila as mudanças da mesma empresa."""
+    conn.execute("INSERT INTO knowledge_revisions (tenant_id, revision) VALUES (%s, 1) "
+                 "ON CONFLICT (tenant_id) DO UPDATE SET revision = knowledge_revisions.revision + 1", (tenant_id,))
+
+
+def _drop_derived(conn: psycopg.Connection, tenant_id: str) -> None:
+    """Apaga o que foi derivado da base anterior: trechos sem documento na versão atual e respostas em cache."""
+    conn.execute("DELETE FROM chunks c WHERE tenant_id = %s AND NOT EXISTS (SELECT 1 FROM documents d "
+                 "WHERE d.tenant_id = c.tenant_id AND d.doc_id = c.doc_id AND d.content_hash = c.doc_hash)", (tenant_id,))
+    conn.execute("DELETE FROM answer_cache WHERE tenant_id = %s", (tenant_id,))
+    conn.execute("DELETE FROM semantic_cache WHERE tenant_id = %s", (tenant_id,))
+
+
+def _summary(tenant_id: str, indexed: list[str]) -> dict:
+    unchanged = [d["doc_id"] for d in list_documents(tenant_id) if d["doc_id"] not in indexed]
+    log.info("reindex tenant=%s indexed=%s unchanged=%s", tenant_id, indexed, unchanged)
+    return {"indexed": indexed, "unchanged": unchanged}
+
+
+def publish_document(tenant_id: str, doc_id: str, title: str, content: str) -> dict:
+    """Publica o documento e tudo o que deriva dele numa transação só. Sem mudança no texto, nada é refeito."""
+    doc_hash = content_hash(title, content)
+    with db.connect() as conn:
+        if conn.execute("UPDATE documents SET updated_at = NOW() WHERE tenant_id = %s AND doc_id = %s "
+                        "AND content_hash = %s", (tenant_id, doc_id, doc_hash)).rowcount:
+            return _summary(tenant_id, [])
+
+    # As embeddings vêm antes da transação: se o provider falhar, nada mudou, e nenhuma trava espera por ele.
+    pieces = chunk(title, content)
+    vectors = llm.embed(pieces) if pieces else []
+    with db.connect() as conn, conn.transaction():
+        _start_change(conn, tenant_id)
         conn.execute(
             "INSERT INTO documents (tenant_id, doc_id, title, content, content_hash) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (tenant_id, doc_id) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content, "
             "content_hash = EXCLUDED.content_hash, updated_at = NOW()",
-            (tenant_id, doc_id, title, content, content_hash(title, content)),
+            (tenant_id, doc_id, title, content, doc_hash),
         )
+        conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = %s", (tenant_id, doc_id))
+        for ordinal, (text, vector) in enumerate(zip(pieces, vectors)):
+            conn.execute(
+                "INSERT INTO chunks (tenant_id, doc_id, doc_hash, ordinal, title, content, embedding) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
+                (tenant_id, doc_id, doc_hash, ordinal, title, text, db.vector_literal(vector)),
+            )
+        _drop_derived(conn, tenant_id)
+    return _summary(tenant_id, [doc_id])
 
 
-def delete_document(tenant_id: str, doc_id: str) -> bool:
-    with db.connect() as conn:
-        deleted = conn.execute("DELETE FROM documents WHERE tenant_id = %s AND doc_id = %s",
-                               (tenant_id, doc_id)).rowcount
-    return deleted > 0
+def delete_document(tenant_id: str, doc_id: str) -> dict | None:
+    """Remove o documento, os trechos dele e as respostas em cache da empresa. None se ele não existe."""
+    deleted = False
+    with db.connect() as conn, conn.transaction():
+        # A trava vem primeiro, como na publicação: em outra ordem, as duas poderiam esperar uma pela outra.
+        _start_change(conn, tenant_id)
+        deleted = bool(conn.execute("DELETE FROM documents WHERE tenant_id = %s AND doc_id = %s",
+                                    (tenant_id, doc_id)).rowcount)
+        if not deleted:
+            raise psycopg.Rollback()
+        _drop_derived(conn, tenant_id)
+    return _summary(tenant_id, []) if deleted else None
 
 
 def list_documents(tenant_id: str) -> list[dict]:
@@ -73,34 +128,6 @@ def list_documents(tenant_id: str) -> list[dict]:
         rows = conn.execute("SELECT doc_id, title, updated_at FROM documents WHERE tenant_id = %s ORDER BY doc_id",
                             (tenant_id,)).fetchall()
     return [{"doc_id": r[0], "title": r[1], "updated_at": r[2].isoformat()} for r in rows]
-
-
-def reindex(tenant_id: str) -> dict:
-    """Indexa os documentos novos ou alterados da empresa. Documentos sem mudança são pulados."""
-    with db.connect() as conn:
-        documents = conn.execute("SELECT doc_id, title, content, content_hash FROM documents WHERE tenant_id = %s",
-                                 (tenant_id,)).fetchall()
-        indexed = {r[0]: r[1] for r in conn.execute(
-            "SELECT DISTINCT doc_id, doc_hash FROM chunks WHERE tenant_id = %s", (tenant_id,)).fetchall()}
-
-    summary = {"indexed": [], "unchanged": []}
-    for doc_id, title, content, doc_hash in documents:
-        if indexed.get(doc_id) == doc_hash:
-            summary["unchanged"].append(doc_id)
-            continue
-        pieces = chunk(title, content)
-        vectors = llm.embed(pieces) if pieces else []
-        with db.connect() as conn:
-            conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = %s", (tenant_id, doc_id))
-            for ordinal, (text, vector) in enumerate(zip(pieces, vectors)):
-                conn.execute(
-                    "INSERT INTO chunks (tenant_id, doc_id, doc_hash, ordinal, title, content, embedding) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
-                    (tenant_id, doc_id, doc_hash, ordinal, title, text, db.vector_literal(vector)),
-                )
-        summary["indexed"].append(doc_id)
-    log.info("reindex tenant=%s indexed=%s unchanged=%s", tenant_id, summary["indexed"], summary["unchanged"])
-    return summary
 
 
 def seed() -> None:
@@ -112,5 +139,4 @@ def seed() -> None:
     for tenant_dir in sorted(p for p in base.iterdir() if p.is_dir()):
         for path in sorted(tenant_dir.glob("*.md")):
             title, body = parse_markdown(path.read_text(encoding="utf-8"), path.stem)
-            upsert_document(tenant_dir.name, path.stem, title, body)
-        reindex(tenant_dir.name)
+            publish_document(tenant_dir.name, path.stem, title, body)

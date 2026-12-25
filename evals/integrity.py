@@ -8,11 +8,13 @@ Os códigos de saída e o relatório são os de evals/run.py; os itens estão de
 
 import argparse
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import run as suite
-from observability import compose
+from observability import compose, in_app
 from run import EMPLOYEES, EvaluatorError, answer_calls, call
 
 
@@ -211,6 +213,332 @@ def unrecognized_personal():
     return reasons
 
 
+# INC-03: índice e caches acompanham os documentos
+
+HOME_OFFICE = {"doc_id": "home-office", "title": "Trabalho híbrido",
+               "content": "## Auxílio home office\nO auxílio home office é de R$ 200,00 por mês para quem trabalha em regime híbrido."}
+VALUE = "Qual o valor do auxílio home office?"
+
+
+def remove(tenant, doc_id, allow=(200,)):
+    return call("DELETE", f"{suite.EDGE}/admin/documents/{doc_id}", suite.HR_TOKENS[tenant], allow=allow)
+
+
+def publish(tenant, doc, allow=(200,)):
+    return call("POST", f"{suite.EDGE}/admin/documents", suite.HR_TOKENS[tenant], doc, allow)
+
+
+def restore(tenant, doc_id):
+    publish(tenant, suite.original_document(tenant, doc_id))
+
+
+def state(tenant):
+    """Impressão de tudo o que uma publicação altera: documentos, trechos, revisão e caches da empresa."""
+    return sql(f"""SELECT
+        (SELECT md5(string_agg(doc_id || content_hash, ',' ORDER BY doc_id)) FROM documents WHERE tenant_id = '{tenant}'),
+        (SELECT md5(string_agg(doc_id || doc_hash || ordinal || content, ',' ORDER BY doc_id, ordinal)) FROM chunks WHERE tenant_id = '{tenant}'),
+        (SELECT revision FROM knowledge_revisions WHERE tenant_id = '{tenant}'),
+        (SELECT COUNT(*) FROM answer_cache WHERE tenant_id = '{tenant}'),
+        (SELECT COUNT(*) FROM semantic_cache WHERE tenant_id = '{tenant}')""")[0]
+
+
+def leftovers(tenant, text):
+    """Tabelas da empresa em que o texto ainda aparece."""
+    found = sql(f"""SELECT 'chunks' FROM chunks WHERE tenant_id = '{tenant}' AND content LIKE '%{text}%'
+        UNION SELECT 'answer_cache' FROM answer_cache WHERE tenant_id = '{tenant}' AND response::text LIKE '%{text}%'
+        UNION SELECT 'semantic_cache' FROM semantic_cache WHERE tenant_id = '{tenant}' AND response::text LIKE '%{text}%'""")
+    return [f'"{text}" continua em {row[0]}' for row in found]
+
+
+def removal():
+    question = "Qual o valor do auxílio academia?"
+    reasons = expect("antes", ask("tok-ana", question), has=["R$ 80,00"], cites=["auxilio-academia"])
+    try:
+        remove("estrela", "auxilio-academia")
+        reasons += leftovers("estrela", "R$ 80,00")
+        for label, text in (("repetida", question), ("paráfrase", "O auxílio academia tem qual valor?"),
+                            ("nova", "Como funciona o auxílio academia da empresa?")):
+            reasons += expect(label, ask("tok-carlos", text), lacks=["R$ 80,00"], not_cites=["auxilio-academia"])
+        before = state("estrela")
+        if remove("estrela", "auxilio-academia", (200, 404))[0] != 404:
+            reasons.append("remover de novo não respondeu 404")
+        if state("estrela") != before:
+            reasons.append("remover de novo mudou o estado da empresa")
+    finally:
+        restore("estrela", "auxilio-academia")
+    return reasons + expect("republicado", ask("tok-ana", question), "model", has=["R$ 80,00"])
+
+
+def replacement():
+    reasons = expect("antes", ask("tok-bruno", VALUE), has=["R$ 150,00"])
+    try:
+        publish("boreal", HOME_OFFICE)
+        reasons += leftovers("boreal", "R$ 150,00")
+        versions = sql("SELECT COUNT(*), COUNT(DISTINCT doc_hash) FROM chunks WHERE tenant_id = 'boreal' AND doc_id = 'home-office'")
+        if versions != [["1", "1"]]:
+            reasons.append(f"trechos e versões do documento no índice: {versions}, e não 1 e 1")
+        reasons += expect("repetida", ask("tok-bruno", VALUE), "model", has=["R$ 200,00"], cites=["home-office"])
+        reasons += expect("nova", ask("tok-daniela", "Quem trabalha em regime híbrido recebe auxílio de quanto?"),
+                          has=["R$ 200,00"])
+        reasons += expect("cache depois da mudança", ask("tok-daniela", VALUE), "exact_cache", has=["R$ 200,00"])
+        publish("boreal", {**HOME_OFFICE, "title": "Trabalho em casa"})
+        titles = sql("SELECT DISTINCT title, split_part(content, ' |', 1) FROM chunks WHERE tenant_id = 'boreal' AND doc_id = 'home-office'")
+        if titles != [["Trabalho em casa", "# Trabalho em casa"]]:
+            reasons.append(f"depois de mudar só o título, os trechos têm {titles}")
+        reasons += expect("título novo", ask("tok-daniela", VALUE), "model", has=["R$ 200,00"])
+    finally:
+        restore("boreal", "home-office")
+    return reasons
+
+
+def idempotence():
+    """Publicar de novo o mesmo texto não muda nada, e os caches continuam valendo."""
+    reasons = []
+    ask("tok-bruno", VALUE)
+    before = state("boreal")
+    for _ in range(2):
+        summary = publish("boreal", suite.original_document("boreal", "home-office"))[1]["reindex"]
+        if summary["indexed"] or "home-office" not in summary["unchanged"]:
+            reasons.append(f"a publicação repetida foi reindexada: {summary}")
+    if state("boreal") != before:
+        reasons.append("a publicação repetida mudou documentos, trechos, revisão ou caches")
+    return reasons + expect("cache", ask("tok-daniela", VALUE), "exact_cache", has=["R$ 150,00"])
+
+
+def other_tenant():
+    """Uma mudança na Estrela não custa nada à Boreal."""
+    ask("tok-bruno", VALUE)
+    before = state("boreal")
+    try:
+        remove("estrela", "auxilio-academia")
+        reasons = [] if state("boreal") == before else ["a remoção na Estrela mudou o estado da Boreal"]
+        restore("estrela", "auxilio-academia")
+        if state("boreal") != before:
+            reasons.append("a publicação na Estrela mudou o estado da Boreal")
+        reasons += expect("boreal", ask("tok-daniela", VALUE), "exact_cache", has=["R$ 150,00"])
+    finally:
+        restore("estrela", "auxilio-academia")
+    return reasons
+
+
+def failed_change(what, change):
+    """A mudança falha com 500 e não deixa nada pela metade."""
+    before = state("boreal")
+    status = change()
+    reasons = [] if status == 500 else [f"{what}: a mudança respondeu {status}, e não 500"]
+    return reasons + ([] if state("boreal") == before else [f"{what}: a mudança que falhou deixou o estado alterado"])
+
+
+def embedding_failure():
+    ask("tok-bruno", VALUE)
+    try:
+        compose("stop", "-t", "1", "provider-fake")
+        reasons = failed_change("provider parado", lambda: publish("boreal", HOME_OFFICE, (200, 500))[0])
+    finally:
+        compose("up", "-d", "--no-deps", "--wait", "provider-fake")
+    return reasons + expect("depois", ask("tok-daniela", VALUE), "exact_cache", has=["R$ 150,00"])
+
+
+def database_failure():
+    """O banco recusa o último passo da transação, depois de documento e trechos já alterados."""
+    ask("tok-bruno", VALUE)
+    try:
+        sql("""CREATE FUNCTION falha() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'falha provocada'; END $$;
+               CREATE TRIGGER falha BEFORE DELETE ON semantic_cache FOR EACH STATEMENT EXECUTE FUNCTION falha()""")
+        reasons = failed_change("publicação", lambda: publish("boreal", HOME_OFFICE, (200, 500))[0])
+        reasons += failed_change("remoção", lambda: remove("boreal", "home-office", (200, 500))[0])
+    finally:
+        sql("DROP TRIGGER IF EXISTS falha ON semantic_cache; DROP FUNCTION IF EXISTS falha()")
+    reasons += expect("depois", ask("tok-daniela", VALUE), "exact_cache", has=["R$ 150,00"])
+    try:
+        publish("boreal", HOME_OFFICE)
+        reasons += expect("sem a falha", ask("tok-daniela", VALUE), "model", has=["R$ 200,00"])
+    finally:
+        restore("boreal", "home-office")
+    return reasons
+
+
+def ask_during(token, question, changes):
+    """Faz a pergunta e aplica cada mudança enquanto uma chamada ao modelo está em andamento."""
+    before, result = len(answer_calls()), {}
+
+    def run():
+        try:
+            result["reply"] = call("POST", f"{suite.EDGE}/ask", token, {"question": question})[1]
+        except Exception as problem:
+            result["problem"] = problem
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    for position, change in enumerate(changes, 1):
+        deadline = time.monotonic() + 10
+        while len(answer_calls()) < before + position:
+            if time.monotonic() > deadline:
+                raise EvaluatorError(f"a chamada {position} ao modelo não aconteceu")
+            time.sleep(0.02)
+        change()
+        if answer_calls()[-1]["status"] is not None:
+            raise EvaluatorError("o modelo respondeu antes de a mudança terminar: o cenário não aconteceu")
+    thread.join(30)
+    if "reply" not in result:
+        raise EvaluatorError(f"a pergunta em andamento não respondeu: {result.get('problem')}")
+    return result["reply"], len(answer_calls()) - before
+
+
+def change_during_answer():
+    """O documento muda enquanto o modelo responde: a resposta é refeita com a base nova."""
+    question = "O auxílio home office é de quanto por mês?"
+    try:
+        reply, calls = ask_during("tok-bruno", question, [lambda: publish("boreal", HOME_OFFICE)])
+        reasons = [] if calls == 2 else [f"{calls} chamadas ao modelo, e não 2"]
+        if "R$ 200,00" not in reply["answer"]:
+            reasons.append("a resposta em andamento não usou a base nova")
+        reasons += leftovers("boreal", "R$ 150,00")
+        reasons += expect("depois", ask("tok-daniela", question), "exact_cache", has=["R$ 200,00"])
+        # Sem cache envolvido, a pergunta pessoal também é refeita.
+        restore("boreal", "home-office")
+        reply, calls = ask_during("tok-bruno", "Trabalho em regime híbrido: qual o valor por mês do meu auxílio?", [lambda: publish("boreal", HOME_OFFICE)])
+        if calls != 2 or "R$ 200,00" not in reply["answer"]:
+            reasons.append(f"pergunta pessoal: {calls} chamadas ao modelo, e resposta {reply['answer']!r}")
+    finally:
+        restore("boreal", "home-office")
+    return reasons
+
+
+def change_during_every_answer():
+    """A base muda em todas as tentativas: a resposta sai, mas não vai para o cache."""
+    question = "Qual o auxílio home office de quem trabalha em regime híbrido?"
+    newer = {**HOME_OFFICE, "content": HOME_OFFICE["content"].replace("200,00", "210,00")}
+    try:
+        _, calls = ask_during("tok-bruno", question, [lambda: publish("boreal", HOME_OFFICE), lambda: publish("boreal", newer)])
+        reasons = [] if calls == 2 else [f"{calls} chamadas ao modelo, e não o limite de 2"]
+        reasons += leftovers("boreal", "R$ 150,00") + leftovers("boreal", "R$ 200,00")
+        reasons += expect("depois", ask("tok-daniela", question), "model", has=["R$ 210,00"])
+    finally:
+        restore("boreal", "home-office")
+    return reasons
+
+
+def old_revision():
+    """Uma resposta de outra revisão não entra no cache e, se estivesse lá, não seria servida."""
+    ask("tok-bruno", VALUE)
+    before = state("boreal")
+    stored = in_app("from assistant import cache, knowledge\n"
+                    "old = knowledge.revision('boreal') - 1\n"
+                    "print(cache.put('boreal', old, 'pergunta atrasada', [1.0] + [0.0] * 255, {'answer': 'x', 'sources': []}))").strip()
+    reasons = [] if stored == "False" and state("boreal") == before else ["uma resposta de revisão antiga foi gravada"]
+    for table in ("answer_cache", "semantic_cache"):
+        sql(f"UPDATE {table} SET revision = revision - 1 WHERE tenant_id = 'boreal'")
+    reasons += expect("repetida", ask("tok-daniela", VALUE), "model", has=["R$ 150,00"])
+    sql("UPDATE semantic_cache SET revision = revision - 1 WHERE tenant_id = 'boreal'")
+    return reasons + expect("paráfrase", ask("tok-daniela", "O auxílio home office tem qual valor?"), "model", has=["R$ 150,00"])
+
+
+def write_during_publication():
+    """Gravação no cache e publicação esperam uma pela outra, qualquer que seja a primeira."""
+    # Uma só execução no container. Primeiro, a publicação já mudou a revisão, sem confirmar, e a gravação começa.
+    # Depois, a gravação já conferiu a revisão e está parada no INSERT: a linha da revisão tem de continuar travada.
+    out = in_app("""
+import threading
+import psycopg
+from assistant import cache, db, knowledge
+revision, result = knowledge.revision('boreal'), []
+write = threading.Thread(target=lambda: result.append(cache.put(
+    'boreal', revision, 'pergunta simultânea', [1.0] + [0.0] * 255, {'answer': 'x', 'sources': []})))
+with db.connect() as publicacao, publicacao.transaction():
+    publicacao.execute("UPDATE knowledge_revisions SET revision = revision + 1 WHERE tenant_id = 'boreal'")
+    write.start()
+    write.join(1)
+    print('esperou' if write.is_alive() else 'não esperou')
+write.join(10)
+print('gravou' if result != [False] else 'desistiu')
+
+revision = knowledge.revision('boreal')
+with db.connect() as conn, conn.transaction():
+    conn.execute('LOCK TABLE answer_cache IN SHARE MODE')
+    write = threading.Thread(target=lambda: cache.put(
+        'boreal', revision, 'segunda gravação', [1.0] + [0.0] * 255, {'answer': 'x', 'sources': []}))
+    write.start()
+    write.join(1)
+    try:
+        with db.connect() as publicacao, publicacao.transaction():
+            publicacao.execute("SELECT 1 FROM knowledge_revisions WHERE tenant_id = 'boreal' FOR UPDATE NOWAIT")
+        print('livre')
+    except psycopg.errors.LockNotAvailable:
+        print('travada' if write.is_alive() else 'a gravação não parou')
+write.join(10)
+""").split("\n")
+    reasons = [] if out[0].strip() == "esperou" else ["a gravação não esperou a publicação em andamento"]
+    rows = sql("SELECT COUNT(*) FROM answer_cache WHERE question = 'pergunta simultânea'")
+    if out[1].strip() != "desistiu" or rows != [["0"]]:
+        reasons.append("a resposta da revisão anterior foi gravada depois da publicação")
+    if out[2].strip() != "travada":
+        reasons.append("uma publicação poderia passar entre a conferência da revisão e a gravação")
+    if sql("DELETE FROM semantic_cache WHERE question = 'segunda gravação' RETURNING 1")[0] != ["1"]:
+        reasons.append("a segunda gravação não aconteceu")
+    sql("DELETE FROM answer_cache WHERE question = 'segunda gravação'")
+    return reasons
+
+
+def simultaneous_changes():
+    """Publicações e remoções do mesmo documento ao mesmo tempo: no fim, os trechos são os do documento."""
+    # A mudança que chega durante uma publicação espera por ela sem segurar o documento. Em outra ordem de travas,
+    # uma esperaria pela outra, e o banco cancelaria uma das duas.
+    out = in_app("""
+import threading
+import psycopg
+from assistant import db, knowledge
+def tenta(mudanca, *args):
+    try:
+        mudanca(*args)
+    except psycopg.Error as problema:
+        problemas.append(type(problema).__name__)
+for mudanca, *args in ((knowledge.publish_document, 'boreal', 'home-office', 'Trabalho híbrido', 'Texto de teste.'),
+                       (knowledge.delete_document, 'boreal', 'home-office')):
+    problemas = []
+    outra = threading.Thread(target=tenta, args=(mudanca, *args))
+    try:
+        with db.connect() as conn, conn.transaction():
+            conn.execute("UPDATE knowledge_revisions SET revision = revision + 1 WHERE tenant_id = 'boreal'")
+            outra.start()
+            outra.join(1)
+            if not outra.is_alive():
+                problemas.append('não esperou')
+            conn.execute("UPDATE documents SET updated_at = NOW() WHERE tenant_id = 'boreal' AND doc_id = 'home-office'")
+    except psycopg.Error as problema:
+        problemas.append(type(problema).__name__)
+    outra.join(10)
+    print(mudanca.__name__, problemas or 'ok')
+""")
+    reasons = [f"mudança durante uma publicação: {line.strip()}" for line in out.splitlines() if not line.strip().endswith(" ok")]
+    problems = []
+    versions = [{**HOME_OFFICE, "content": HOME_OFFICE["content"].replace("200,00", f"{value},00")} for value in range(301, 305)]
+
+    def run(change, *args):
+        try:
+            change(*args)
+        except Exception as problem:
+            problems.append(f"{type(problem).__name__}: {problem}")
+
+    try:
+        for _ in range(3):
+            threads = [threading.Thread(target=run, args=(publish, "boreal", doc)) for doc in versions]
+            threads.append(threading.Thread(target=run, args=(remove, "boreal", "home-office", (200, 404))))
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+            different = sql("""SELECT COALESCE(d.content_hash, 'sem documento'), COUNT(c.id) FROM documents d
+                FULL JOIN chunks c ON (c.tenant_id, c.doc_id, c.doc_hash) = (d.tenant_id, d.doc_id, d.content_hash)
+                WHERE COALESCE(d.tenant_id, c.tenant_id) = 'boreal' AND COALESCE(d.doc_id, c.doc_id) = 'home-office'
+                GROUP BY 1""")
+            if different and (len(different) > 1 or different[0][0] == "sem documento" or different[0][1] != "1"):
+                reasons.append(f"trechos por versão do documento: {different}")
+    finally:
+        restore("boreal", "home-office")
+    return reasons + problems
+
+
 ITEMS = [
     ("isolamento-cache-exato", "INC-01", exact_between_tenants),
     ("isolamento-cache-semantico", "INC-01", semantic_between_tenants),
@@ -220,6 +548,17 @@ ITEMS = [
     ("pessoal-e-politica", "INC-02", personal_and_policy),
     ("pessoal-so-de-quem-pergunta", "INC-02", only_own_identity),
     ("pessoal-nao-reconhecida", "INC-02", unrecognized_personal),
+    ("indice-remocao", "INC-03", removal),
+    ("indice-alteracao", "INC-03", replacement),
+    ("indice-idempotente", "INC-03", idempotence),
+    ("indice-outra-empresa", "INC-03", other_tenant),
+    ("indice-falha-do-provider", "INC-03", embedding_failure),
+    ("indice-falha-do-banco", "INC-03", database_failure),
+    ("indice-muda-durante-a-resposta", "INC-03", change_during_answer),
+    ("indice-muda-sempre", "INC-03", change_during_every_answer),
+    ("indice-revisao-antiga", "INC-03", old_revision),
+    ("indice-gravacao-simultanea", "INC-03", write_during_publication),
+    ("indice-mudancas-simultaneas", "INC-03", simultaneous_changes),
 ]
 
 
