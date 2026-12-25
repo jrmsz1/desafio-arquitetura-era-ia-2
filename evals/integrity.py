@@ -539,6 +539,30 @@ for mudanca, *args in ((knowledge.publish_document, 'boreal', 'home-office', 'Tr
     return reasons + problems
 
 
+# INC-04: cache de prefixo do provider
+
+def shared_prefix():
+    """Empresas diferentes, pergunta pessoal ou não: toda chamada depois da primeira reaproveita o manual inteiro."""
+    reasons = []
+    call("POST", f"{suite.PROVIDER}/admin/reset")
+    questions = [("tok-daniela", "Os exames do plano de saúde têm carência?"),
+                 ("tok-ana", "O vale-refeição pode ser usado no supermercado?"),
+                 ("tok-carlos", "Qual é o meu saldo de férias?")]
+    for token, question in questions:
+        reasons += expect(question, ask(token, question), "model")
+    first, *others = answer_calls()
+    # O provider conta quatro caracteres por token e reaproveita blocos de 128: é o máximo que o manual permite.
+    manual = int(in_app("from assistant.prompt import MANUAL; print((len('<|system|>\\n') + len(MANUAL)) // 4 // 128 * 128)"))
+    if first["cached_tokens"] != 0:
+        reasons.append(f"a primeira chamada leu {first['cached_tokens']} tokens do cache")
+    for (_, question), made in zip(questions[1:], others):
+        full_price = (made["input_tokens"] * 2.50 + made["output_tokens"] * 10.00) / 1_000_000
+        if made["cached_tokens"] < manual or made["cost_usd"] >= full_price:
+            reasons.append(f"{question}: {made['cached_tokens']} tokens lidos do cache, e não {manual}, ao custo de {made['cost_usd']}")
+    # O cache de respostas é outro: evita a chamada, em vez de barateá-la.
+    return reasons + expect("repetida", ask("tok-daniela", questions[0][1]), "exact_cache")
+
+
 ITEMS = [
     ("isolamento-cache-exato", "INC-01", exact_between_tenants),
     ("isolamento-cache-semantico", "INC-01", semantic_between_tenants),
@@ -559,6 +583,7 @@ ITEMS = [
     ("indice-revisao-antiga", "INC-03", old_revision),
     ("indice-gravacao-simultanea", "INC-03", write_during_publication),
     ("indice-mudancas-simultaneas", "INC-03", simultaneous_changes),
+    ("prefixo-reaproveitado", "INC-04", shared_prefix),
 ]
 
 

@@ -1,8 +1,10 @@
 # INC-04: custo do modelo triplicado, sem erro
 
-- Estado: **REPRODUCED**, em 2026-12-25
+- Estado: **FIXED**, em 2026-12-25 (reproduzido na mesma data)
 - Relato original: [`incidents/`](../../incidents/)
-- Correção: não implementada
+- Correção: [ADR 0005](../adr/0005-abrir-o-prompt-com-o-conteudo-estavel.md), descrita em [Depois](#depois-a-correção)
+
+As seções até "Riscos de regressão" descrevem a aplicação **antes** da correção. Os comandos e as linhas de código citadas valem na tag `v1-baseline`.
 
 ## Relato
 
@@ -112,16 +114,36 @@ Contrato de prefixo entre a aplicação e o provider.
 - Qualquer conteúdo variável posto antes do manual (empresa, colaborador, avisos de segurança por pergunta) reabre o incidente.
 - Desligar os caches de resposta multiplica as chamadas.
 
-## ADR da correção
+## Depois: a correção
 
-Pendente: será preenchido no gate da correção.
+A data e a hora passaram para o fim da mensagem de sistema, depois do manual. É a única mudança na aplicação: [`app/assistant/prompt.py`](../../app/assistant/prompt.py), em `system_prompt()`.
+
+As mesmas duas perguntas do cenário A, em ambiente limpo:
+
+| 2ª chamada | Antes | Depois |
+|---|---|---|
+| Tokens de entrada | 1.643 | 1.642 |
+| Lidos do cache do provider | 0 | **1.408** |
+| Tokens de saída | 41 | 41 |
+| Custo (US$) | 0,0045175 | **0,0013470** |
+| Duração | 1.369 ms | 805 ms |
+
+A primeira chamada continua com 0 tokens lidos do cache, porque ainda não há o que reaproveitar.
 
 ## Itens da suíte
 
-Todos falham na [baseline](../../evals/baselines/v1-baseline.json).
+O primeiro falha na [baseline](../../evals/baselines/v1-baseline.json) e agora passa.
 
 | Item | Cobre |
 |---|---|
 | `inc04-prefixo-reaproveitado` | `cached_tokens` da segunda chamada |
+| `prefixo-reaproveitado` | tokens e custo entre empresas e com uma pergunta pessoal; a pergunta repetida continua no cache de respostas |
+| `obs03-atributos-genai` | o trace mostra os tokens lidos do cache que o provider registrou: zero na primeira chamada, 1.024 ou mais nas outras |
+| `obs07-data-e-hora` | o modelo recebe a data e a hora de cada pergunta, pessoal ou de política, e não a da subida da aplicação |
 
-O recebimento da data e da hora ainda não tem item: só dá para verificar quando o trace em `development` mostrar a mensagem de sistema.
+Com a data de volta ao início, os três primeiros falham. Com um zero fixo no trace, falha `obs03`. O commit e os resultados estão em [GATE04.md](../gates/GATE04.md).
+
+## Limitações
+
+- O cache do provider expira depois de cinco minutos sem uso. Com pouco movimento, parte das chamadas paga o preço cheio.
+- O custo diário do relato não foi medido de novo: a medição é por chamada, com o simulador.

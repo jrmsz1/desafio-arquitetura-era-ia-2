@@ -27,6 +27,9 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 | INC-01 | 21 | 18 | 0 | os quatro `inc01-*` |
 | INC-02 | 27 | 12 | 0 | os seis `inc02-*` |
 | INC-03 | 33 | 6 | 0 | os seis `inc03-*` |
+| INC-04 | 34 | 5 | 0 | `inc04-prefixo-reaproveitado` |
+
+Os cinco que ainda falham são os `inc05-*`, que esperam o GATE05.
 
 ## INC-01
 
@@ -64,6 +67,7 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 
 ## INC-03
 
+- Commit: `fe29201c69b3500d1e373b1f2c800e3d1f94dda8`.
 - Decisão: [ADR 0004](../adr/0004-publicar-documento-indice-e-caches-numa-transacao.md). Relatório: [INC-03](../incidents/INC-03.md).
 - `evals/observability.py`: 12 PASS. `evals/integrity.py`: 19 PASS.
 
@@ -82,3 +86,18 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 | Sem refazer a resposta e com gravação incondicional | falham `indice-muda-durante-a-resposta`, `indice-revisao-antiga` e `indice-gravacao-simultanea`; `indice-muda-sempre` dá `ERROR`, porque a segunda chamada ao modelo não acontece |
 
 **Avaliação independente.** A primeira rodada bloqueou, sem achar defeito na aplicação: `indice-outra-empresa` só testava a remoção, o ADR 0004 contava errado as consultas à revisão, e a última linha desta tabela estava incompleta. Além disso, três casos sem cobrança na suíte ganharam uma: a gravação no cache fora de uma transação, o `404` e a mudança só de título. A segunda aprovou (`PASS_INC03`); esta frase é a única mudança posterior a ela.
+
+## INC-04
+
+- Decisão: [ADR 0005](../adr/0005-abrir-o-prompt-com-o-conteudo-estavel.md). Relatório: [INC-04](../incidents/INC-04.md).
+- `evals/observability.py`: 12 PASS. `evals/integrity.py`: 20 PASS.
+- **Reforço em `evals/observability.py`:** o `obs03` só via zeros, e um zero fixo no código passaria, como registrado no [GATE03](GATE03.md). Agora o provider é zerado antes da coleta, a primeira chamada precisa registrar 0 e as outras, 1.024 ou mais, sempre iguais ao provider. O `obs07` passou a reprovar, em vez de dar `ERROR`, uma data sem hora, e a reprovar uma data que não avança. Uma pergunta de política entrou em `development`, para a data não ser conferida só nas pessoais.
+
+| Versão com defeito, em cópia descartável | Resultado |
+|---|---|
+| Data e hora de volta ao início do prompt | falham `inc04-prefixo-reaproveitado`, `prefixo-reaproveitado` e `obs03-atributos-genai` |
+| Conteúdo variável no meio do manual, com mais de 1.024 tokens antes dele | falha `prefixo-reaproveitado` |
+| Zero fixo no atributo dos tokens lidos do cache | falha `obs03-atributos-genai` |
+| Prompt sem data e hora, só com o dia, com a data fixada na subida ou com a data só nas perguntas pessoais (uma versão para cada) | falha `obs07-data-e-hora` |
+
+**Avaliação independente.** A primeira rodada bloqueou. A aplicação estava certa, mas uma data calculada só na subida passava em todas as suítes. Dois casos menores também passavam e agora reprovam: a data ausente nas perguntas de política e a perda parcial do prefixo. A segunda aprovou (`PASS_INC04`); esta frase é a única mudança posterior a ela. Um commit não contém o próprio SHA: o desta etapa é o que acrescenta esta seção.

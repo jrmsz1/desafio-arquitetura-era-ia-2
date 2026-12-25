@@ -23,6 +23,7 @@ ROOT = suite.HERE.parent
 COLLECTOR = "http://otel-collector:4318"
 REDACTED = "[REDIGIDO]"
 PROBE_SERVICE = "vereda-obs-probe"
+MIN_CACHED_TOKENS = 1024  # a partir daqui o provider reaproveita o prefixo
 CLOCK_TOLERANCE = timedelta(seconds=5)  # o relógio do Docker Desktop pode se afastar do relógio do host
 BRT = timezone(timedelta(hours=-3))
 
@@ -48,6 +49,7 @@ QUESTIONS = [
     ("semantico", "production", "tok-daniela", "São permitidos quantos dias por semana de home office?", "semantic_cache"),
     ("dev-cpf", "development", "tok-carlos", "Qual é o meu CPF?", "model"),
     ("dev-salario", "development", "tok-daniela", "Qual é o meu salário?", "model"),
+    ("dev-politica", "development", "tok-carlos", "Quem pode incluir dependentes no plano de saúde?", "model"),
     ("volta", "production", "tok-bruno", "Até que dia o crédito do vale-refeição é feito?", "model"),
 ]
 
@@ -110,6 +112,7 @@ class Observed:
         self.cpfs = [employee(*who)["cpf"] for who in EMPLOYEES.values()]
         self.asked, self.process, self.seen = {}, {}, set()
         environment = None
+        call("POST", f"{suite.PROVIDER}/admin/reset")  # a primeira chamada ao modelo não tem o que reaproveitar
         try:
             for position, (name, wanted, token, question, origin) in enumerate(QUESTIONS):
                 if wanted != environment:
@@ -289,6 +292,10 @@ def genai_attributes(seen):
             # Também o tipo: "0" não é 0, e False também não.
             if type(got.get(key)) is not type(value) or got[key] != value:
                 reasons.append(f"{name}: {key} é {got.get(key)!r}, e o provider registrou {value!r}")
+        # Um valor fixo no código, zero ou não, falha em um dos dois casos.
+        cached, first = got.get("gen_ai.usage.cache_read.input_tokens"), name == QUESTIONS[0][0]
+        if (cached != 0) if first else (not isinstance(cached, int) or cached < MIN_CACHED_TOKENS):
+            reasons.append(f"{name}: {cached} tokens lidos do cache do provider, na {'primeira' if first else 'nova'} chamada")
     return reasons
 
 
@@ -347,15 +354,22 @@ def development_messages(seen):
 
 
 def date_and_time(seen):
-    reasons = []
+    reasons, delays = [], []
     for name, asked in in_environment(seen, "development"):
         found = re.search(r"Data e hora atual: (\S+)", "\n".join(messages(asked).values()))
         if not found:
             reasons.append(f"{name}: as mensagens não têm data e hora")
             continue
         informed = datetime.fromisoformat(found[1])
+        if informed.tzinfo is None:
+            reasons.append(f"{name}: a data informada não tem hora e fuso: {found[1]}")
+            continue
         if not asked["sent"] - CLOCK_TOLERANCE <= informed <= asked["received"] + CLOCK_TOLERANCE:
             reasons.append(f"{name}: a data e hora informada não é a da pergunta")
+        delays.append(informed - asked["sent"])
+    # A aplicação acabou de subir: uma data fixada na subida ainda caberia na tolerância, mas não avança com as perguntas.
+    if delays and max(delays) - min(delays) > timedelta(seconds=1):
+        reasons.append("a data e hora informada não avança de uma pergunta para a outra")
     return reasons
 
 

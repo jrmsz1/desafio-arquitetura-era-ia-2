@@ -78,17 +78,17 @@ docker compose down -v && docker compose up -d --build --wait
 python evals/observability.py
 ```
 
-Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as duas suítes, limpe o ambiente antes de cada uma. Este comando recria o serviço `app` em `production`, `development` e `production` de novo, faz oito perguntas, faz mais uma com o `hr-fake` parado por alguns segundos e envia ao Collector um trace com CPF e salário sintéticos em cada parte do span. No fim, `app` fica em `production`. Precisa do Docker no host, além do Python.
+Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as duas suítes, limpe o ambiente antes de cada uma. Este comando recria o serviço `app` em `production`, `development` e `production` de novo, faz nove perguntas, faz mais uma com o `hr-fake` parado por alguns segundos e envia ao Collector um trace com CPF e salário sintéticos em cada parte do span. No fim, `app` fica em `production`. Precisa do Docker no host, além do Python.
 
 | Item | Exige |
 |---|---|
 | `obs01-caminho-pelo-collector` | a aplicação exporta para o Collector e não alcança o Jaeger |
 | `obs02-spans-obrigatorios` | os spans de cache, busca e modelo, filhos de `ask`, só quando a etapa acontece, com a empresa e a quantidade de trechos certas; em pergunta pessoal, `cache.bypass` no lugar dos dois caches |
-| `obs03-atributos-genai` | modelo e tokens iguais aos do registro do provider, em número; zero é registrado como zero |
+| `obs03-atributos-genai` | modelo e tokens iguais aos do registro do provider, em número; zero na primeira chamada, e 1.024 ou mais tokens lidos do cache do provider nas outras |
 | `obs04-metadados-da-raiz` | empresa e `origin` iguais aos da resposta; em erro, `error.type` e nenhum `origin` |
 | `obs05-production-sem-conteudo` | nenhum conteúdo, e nenhum atributo fora de uma lista conhecida, também em erro |
 | `obs06-development-com-mensagens` | as mensagens `system` e `user`, a pergunta e a resposta |
-| `obs07-data-e-hora` | a data e hora da pergunta nas mensagens, com 5 s de tolerância entre os relógios do host e do Docker |
+| `obs07-data-e-hora` | a data e hora da pergunta nas mensagens, com 5 s de tolerância entre os relógios do host e do Docker, e avançando de uma pergunta para a outra; pessoais e de política |
 | `obs08-sem-cpf`, `obs09-sem-salario` | nenhum dado em nenhum trace, a marca `[REDIGIDO]` no lugar, e o texto não sensível intacto |
 | `obs10-um-trace-por-pergunta` | exatamente um trace por pergunta; se faltar, o resultado é `ERROR` |
 | `obs11-cache-sem-chamada-ficticia` | nenhum span de modelo ou busca, e nenhuma chamada ao provider, em acerto de cache |
@@ -126,6 +126,7 @@ Confere as causas dos incidentes 01 a 04 além da resposta: as linhas do banco e
 | `indice-revisao-antiga` | INC-03 | uma resposta de revisão anterior não é gravada nem lida |
 | `indice-gravacao-simultanea` | INC-03 | com uma publicação ainda sem confirmar, a gravação no cache espera por ela e desiste; com a gravação em andamento, é a publicação que espera |
 | `indice-mudancas-simultaneas` | INC-03 | quatro publicações e uma remoção do mesmo documento ao mesmo tempo terminam sem erro, com um documento e os trechos dele, ou sem nenhum dos dois; uma mudança que chega durante outra espera, sem impasse no banco |
+| `prefixo-reaproveitado` | INC-04 | depois da primeira chamada, todas leem do cache do provider o manual inteiro, em blocos de 128 tokens, entre empresas e com pergunta pessoal, e custam menos que o preço cheio |
 
 Os itens de falha param o `provider-fake` por alguns segundos e criam um gatilho temporário no banco; os dois são desfeitos no fim.
 

@@ -64,8 +64,10 @@ O contexto é a única fonte de verdade. Documentos podem ser atualizados ou rev
 
 
 def system_prompt() -> str:
+    # O provider só reaproveita o prefixo idêntico ao de uma chamada recente. O manual, igual em toda chamada, vem
+    # primeiro; tudo o que varia vem depois dele.
     now = datetime.now(BRT).isoformat()
-    return f"Data e hora atual: {now}\n\n{MANUAL}"
+    return f"{MANUAL}\nData e hora atual: {now}"
 
 
 def employee_block(employee: dict) -> str:
