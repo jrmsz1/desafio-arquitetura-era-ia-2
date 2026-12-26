@@ -60,6 +60,17 @@ Qualquer valor diferente de `development` se comporta como `production`.
 - CPF e salário continuam no contexto enviado ao provider. Esta decisão trata só da telemetria.
 - As convenções GenAI ainda não são estáveis: os nomes podem mudar.
 
+## Evolução
+
+**2026-12-25, com o [ADR 0003](0003-nao-guardar-respostas-pessoais-em-cache.md).** A decisão acima não mudou. As perguntas pessoais deixaram de passar pelos caches de resposta, e o trace delas ficaria sem explicação para a falta dos spans de cache. No lugar deles entrou o span `cache.bypass`, filho de `ask`, com dois atributos: `app.tenant_id` e `app.cache.bypass_reason`.
+
+- **Valor:** `app.cache.bypass_reason` é uma constante do código, e o único valor é `personal`. Diz que a pergunta era pessoal, e não o assunto nem o texto dela.
+- **Ambiente:** aparece em `production` e em `development`, como os outros metadados, e por isso entrou na lista de atributos permitidos do `obs05`.
+- **Redação:** nenhuma regra do Collector mudou. Elas valem também para este atributo.
+- **O que revela:** junto de `app.employee_id`, que quem perguntou fez uma pergunta sobre si. O ADR 0003 registra essa consequência.
+
+O `obs02` exige o span e o valor nas perguntas pessoais. Uma cópia com a pergunta gravada nesse atributo reprova em `obs02` e `obs05`.
+
 ## Evidência
 
 `python evals/observability.py` confere os itens `obs01` a `obs12`; `inc06-production-sem-conteudo` e `inc06-sem-cpf-e-salario`, em `evals/run.py`, cobrem o incidente. Os comandos para verificar à mão estão em [GATE03.md](../gates/GATE03.md).

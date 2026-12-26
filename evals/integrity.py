@@ -213,6 +213,51 @@ def unrecognized_personal():
     return reasons
 
 
+def first_person():
+    """Cada palavra da primeira pessoa, sozinha, basta para a resposta vir com o dado de quem perguntou."""
+    reasons, before = [], cached_rows()
+    records = {token: record(token) for token in ("tok-ana", "tok-carlos")}
+    for question in ("Qual é a minha disponibilidade de férias?", "Qual o saldo das minhas férias?",
+                     "Quantos dias de férias eu ainda posso tirar?"):
+        for token, own in records.items():
+            reasons += expect(f'{token}, "{question}"', ask(token, question), "model", has=[own["vacation_days"]])
+    if cached_rows() != before:
+        reasons.append("as perguntas pessoais gravaram nos caches")
+    return reasons
+
+
+def personal_during_publication():
+    """A base muda enquanto o modelo responde a uma pergunta pessoal: a segunda tentativa mantém a pessoa e os dados."""
+    reasons = []
+    questions = {"tok-ana": "Qual é o meu saldo de férias?", "tok-carlos": "Quantos dias de férias tenho?"}
+    try:
+        # Valores que não são os do início: um dado guardado de antes apareceria.
+        for token, days in (("tok-ana", 7), ("tok-carlos", 9)):
+            tenant, employee_id = EMPLOYEES[token]
+            call("PATCH", f"{suite.HR}/admin/tenants/{tenant}/employees/{employee_id}", body={"vacation_days": days})
+        records = {token: record(token) for token in ORDER}
+        for spots, (token, question) in enumerate(questions.items(), 40):
+            before = int(state("estrela")[2])
+            reply, calls = ask_during(token, question, [lambda: publish("estrela", bike_rack(spots))])
+            _, _, revision, *cached = state("estrela")
+            if calls != 2 or int(revision) != before + 1:
+                reasons.append(f"{token}: {calls} chamadas ao modelo e {int(revision) - before} revisões, e não 2 e 1")
+            # O documento publicado não tem relação com a pergunta: o contexto das duas tentativas tem o mesmo tamanho.
+            sizes = {made["input_tokens"] for made in answer_calls()[-2:]}
+            if len(sizes) != 1:
+                reasons.append(f"{token}: as duas tentativas enviaram contextos de tamanhos diferentes: {sorted(sizes)}")
+            if reply["origin"] != "model" or records[token]["vacation_days"] not in reply["answer"]:
+                reasons.append(f"{token}: a resposta refeita não traz o saldo atual de quem perguntou")
+            reasons += [f"{token}: a resposta refeita traz o saldo de {other}" for other in ORDER
+                        if other != token and records[other]["vacation_days"] in reply["answer"]]
+            if cached != ["0", "0"]:
+                reasons.append(f"{token}: a resposta pessoal refeita foi para os caches: {cached}")
+    finally:
+        call("POST", f"{suite.HR}/admin/reset")
+        remove("estrela", "bicicletario", (200, 404))
+    return reasons
+
+
 # INC-03: índice e caches acompanham os documentos
 
 HOME_OFFICE = {"doc_id": "home-office", "title": "Trabalho híbrido",
@@ -318,6 +363,49 @@ def other_tenant():
         reasons += expect("boreal", ask("tok-daniela", VALUE), "exact_cache", has=["R$ 150,00"])
     finally:
         restore("estrela", "auxilio-academia")
+    return reasons
+
+
+def bike_rack(spots):
+    return {"doc_id": "bicicletario", "title": "Bicicletário", "content": f"## Vagas\nO bicicletário tem {spots} vagas cobertas."}
+
+
+def same_doc_id():
+    """As duas empresas têm um documento com o mesmo doc_id. Remover ou mudar o de uma não toca no da outra."""
+    reasons = []
+    question, new = "Quantas vagas cobertas tem o bicicletário?", "O bicicletário tem vagas cobertas para visitantes?"
+    tokens = {"estrela": ("tok-ana", "tok-carlos"), "boreal": ("tok-bruno", "tok-daniela")}
+    for one, other in (("estrela", "boreal"), ("boreal", "estrela")):
+        def untouched(what):
+            found = [] if state(other) == before else [f"{one}, {what}: o estado de {other} mudou"]
+            return found + expect(f"{one}, {what}, {other}", ask(tokens[other][1], question), "exact_cache",
+                                  has=["40 vagas"], cites=["bicicletario"])
+
+        try:
+            for tenant in (one, other):
+                publish(tenant, bike_rack(40))
+            owners = sql("SELECT d.tenant_id, COUNT(c.id) FROM documents d JOIN chunks c USING (tenant_id, doc_id) "
+                         "WHERE doc_id = 'bicicletario' GROUP BY 1 ORDER BY 1")
+            if owners != [["boreal", "1"], ["estrela", "1"]]:
+                reasons.append(f"trechos do documento por empresa: {owners}")
+            reasons += expect(f"{other}, antes", ask(tokens[other][0], question), "model", has=["40 vagas"])
+            before = state(other)
+
+            # Com o mesmo texto nas duas: o documento da outra empresa não pode segurar os trechos da primeira.
+            remove(one, "bicicletario")
+            reasons += untouched("remoção") + leftovers(one, "40 vagas")
+            reasons += expect(f"{one}, removido", ask(tokens[one][0], question), lacks=["vagas"], not_cites=["bicicletario"])
+            publish(one, bike_rack(40))
+            reasons += untouched("republicação")
+            publish(one, bike_rack(60))
+            reasons += untouched("alteração") + leftovers(one, "40 vagas")
+            reasons += expect(f"{one}, alterado", ask(tokens[one][0], question), "model", has=["60 vagas"])
+            remove(one, "bicicletario")
+            reasons += untouched("segunda remoção") + leftovers(one, "60 vagas")
+            reasons += expect(f"{other}, pergunta nova", ask(tokens[other][0], new), "model", has=["40 vagas"])
+        finally:
+            for tenant in (one, other):
+                remove(tenant, "bicicletario", (200, 404))
     return reasons
 
 
@@ -572,10 +660,13 @@ ITEMS = [
     ("pessoal-e-politica", "INC-02", personal_and_policy),
     ("pessoal-so-de-quem-pergunta", "INC-02", only_own_identity),
     ("pessoal-nao-reconhecida", "INC-02", unrecognized_personal),
+    ("pessoal-primeira-pessoa", "INC-02", first_person),
+    ("pessoal-refeita-na-publicacao", "INC-02", personal_during_publication),
     ("indice-remocao", "INC-03", removal),
     ("indice-alteracao", "INC-03", replacement),
     ("indice-idempotente", "INC-03", idempotence),
     ("indice-outra-empresa", "INC-03", other_tenant),
+    ("indice-mesmo-documento", "INC-03", same_doc_id),
     ("indice-falha-do-provider", "INC-03", embedding_failure),
     ("indice-falha-do-banco", "INC-03", database_failure),
     ("indice-muda-durante-a-resposta", "INC-03", change_during_answer),

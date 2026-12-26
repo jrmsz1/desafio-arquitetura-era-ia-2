@@ -31,6 +31,8 @@ Itens de `evals/run.py`, os mesmos 39 da baseline:
 
 Os cinco que ainda falham são os `inc05-*`, que esperam o GATE05.
 
+A avaliação integrada deixou três ressalvas, fechadas depois em [GATE04-FECHAMENTO.md](GATE04-FECHAMENTO.md), que acrescenta três itens a `integrity.py`. As contagens abaixo são as de cada etapa.
+
 ## INC-01
 
 - Commit: `7686891f5b593baf355f8ead636e1668b58dc231`.

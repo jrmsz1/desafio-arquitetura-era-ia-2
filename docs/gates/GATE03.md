@@ -75,10 +75,11 @@ Para fixar o ambiente, mude `APP_ENV` no `.env`. Uma variável do shell tem prec
 
 | Atributo | Tipo | Onde | Origem | Sensível | Ambiente |
 |---|---|---|---|---|---|
-| `app.tenant_id` | texto | raiz, cache e `retrieval` | borda | não | todos |
+| `app.tenant_id` | texto | raiz, cache (e `cache.bypass`) e `retrieval` | borda | não | todos |
 | `app.employee_id` | texto | raiz | borda | pseudônimo | todos |
 | `app.origin` | texto | raiz, e cache no acerto | aplicação | não | todos |
 | `app.cache.type`, `.hit`, `.similarity` | texto, booleano, decimal | cache | aplicação | não | todos |
+| `app.cache.bypass_reason` (desde o [GATE04](GATE04.md)) | texto, só `personal` | `cache.bypass` | aplicação | não | todos |
 | `app.retrieval.chunks`, `.document_ids` | inteiro, lista | `retrieval` | banco | não | todos |
 | `gen_ai.operation.name`, `.provider.name`, `.request.model` | texto | `chat` | configuração | não | todos |
 | `gen_ai.usage.input_tokens`, `.output_tokens`, `.cache_read.input_tokens` | inteiro | `chat` | `usage` do provider | não | todos |
