@@ -168,6 +168,24 @@ Completa os cinco `inc05-*` com o que eles não conferem: o código da publicaç
 
 Em `base-ja-indexada`, `saida-recusada` e `cache-ja-gravado`, a suíte prepara o cenário dentro do container ou no banco: pela borda ele não existe mais. Em `saida-recusada`, a chamada ao modelo é substituída, porque o simulador só repete frases do contexto; o resto do caminho é o da aplicação.
 
+**O que esta suíte não cobre:** duas vulnerabilidades conhecidas, C1 e B1, continuam no código, e todos os itens passam com elas. Estão em `known_risks.json` e no [INC-05](../docs/incidents/INC-05.md#riscos-conhecidos-c1-e-b1).
+
+## Gate
+
+```bash
+python evals/gate.py               # no ambiente recém-subido
+python evals/gate.py --completo    # as quatro suítes; recria o ambiente e apaga os volumes do projeto
+```
+
+Compara cada item com a baseline. As regras e os códigos de saída estão no [README](../README.md#gate-e-ci) e no [ADR 0007](../docs/adr/0007-comparar-cada-item-com-a-baseline.md).
+
+| Arquivo | Papel |
+|---|---|
+| `gate.py` | o comando |
+| `required_items.json` | os itens que cada suíte complementar tem de trazer; um item novo entra aqui |
+| `known_risks.json` | C1 e B1: mostrados no relatório, nunca executados nem contados como `PASS` |
+| `test_gate.py` | os testes do gate, sem ambiente: `python -m unittest discover -s evals -p "test_*.py"` |
+
 ## Relatório
 
 Cada execução grava um JSON em `evals/reports/`, fora do Git, ou no caminho de `--output`. Cada item traz `id`, `kind`, `incident`, `status` (`PASS`, `FAIL` ou `ERROR`), `reasons` e o que foi observado em cada passo. CPF e salário são mascarados.

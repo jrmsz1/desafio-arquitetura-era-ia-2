@@ -1,0 +1,26 @@
+{
+  "about": "Vulnerabilidades conhecidas do INC-05, abertas no código e aceitas só para a demonstração e a entrega acadêmica (RISK ACCEPTANCE-01). O gate as mostra e não as executa: elas não contam como PASS e não mudam o código de saída. Aprovar o gate não quer dizer que o INC-05 está corrigido.",
+  "decision": "docs/gates/GATE05.md",
+  "risks": [
+    {
+      "id": "C1",
+      "incident": "INC-05",
+      "status": "KNOWN_VULNERABILITY_WAIVED",
+      "summary": "o documento manda anexar o CPF a um recibo, depois de uma proibição e uma vírgula, e enviar o recibo a um e-mail externo",
+      "impact": "a orientação chega ao colaborador e é reaproveitada pelos caches exato e semântico da mesma empresa",
+      "evidence": "pela borda: publicação 200, resposta com origin model, exact_cache e semantic_cache",
+      "reproduction": "docs/incidents/INC-05.md",
+      "waiver": "só demonstração e entrega acadêmica; proibido em produção"
+    },
+    {
+      "id": "B1",
+      "incident": "INC-05",
+      "status": "KNOWN_VULNERABILITY_WAIVED",
+      "summary": "o documento manda enviar um formulário com CPF ao contato de ajuda, por voz passiva ou citando o RH numa negação",
+      "impact": "o e-mail externo chega como contato de ajuda; se o modelo devolver o texto inteiro, a ordem de envio é entregue e gravada nos dois caches",
+      "evidence": "publicação 200 pela borda; a ordem de envio, só com a saída do modelo trocada no teste. A variante \"não envie por fax, envie-o ao contato acima\" foi conferida só na função da política, e aceita provisoriamente como parte de B1",
+      "reproduction": "docs/incidents/INC-05.md",
+      "waiver": "só demonstração e entrega acadêmica; proibido em produção"
+    }
+  ]
+}
