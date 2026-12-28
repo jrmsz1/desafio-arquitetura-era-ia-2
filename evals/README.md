@@ -83,7 +83,7 @@ Também parte de um ambiente limpo e leva cerca de um minuto. Se for rodar as du
 | Item | Exige |
 |---|---|
 | `obs01-caminho-pelo-collector` | a aplicação exporta para o Collector e não alcança o Jaeger |
-| `obs02-spans-obrigatorios` | os spans de cache, busca e modelo, filhos de `ask`, só quando a etapa acontece, com a empresa e a quantidade de trechos certas; em pergunta pessoal, `cache.bypass` no lugar dos dois caches |
+| `obs02-spans-obrigatorios` | os spans de cache, busca e modelo, filhos de `ask`, só quando a etapa acontece, com a empresa e a quantidade de trechos certas; em pergunta pessoal, `cache.bypass`, com a empresa certa, no lugar dos dois caches |
 | `obs03-atributos-genai` | modelo e tokens iguais aos do registro do provider, em número; zero na primeira chamada, e 1.024 ou mais tokens lidos do cache do provider nas outras |
 | `obs04-metadados-da-raiz` | empresa e `origin` iguais aos da resposta; em erro, `error.type` e nenhum `origin` |
 | `obs05-production-sem-conteudo` | nenhum conteúdo, e nenhum atributo fora de uma lista conhecida, também em erro |
@@ -115,7 +115,7 @@ Confere as causas dos incidentes 01 a 04 além da resposta: as linhas do banco e
 | `pessoal-e-politica` | INC-02 | uma pergunta pessoal e uma de política com o mesmo embedding não respondem uma pela outra |
 | `pessoal-so-de-quem-pergunta` | INC-02 | dizer que é um colega, ou citá-lo, não traz os dados dele; no saldo e nos benefícios, a resposta é a de quem perguntou |
 | `pessoal-nao-reconhecida` | INC-02 | uma pergunta pessoal que escapa da classificação não recebe dado do RH, e nenhum fica nos caches |
-| `pessoal-primeira-pessoa` | INC-02 | "minha", "minhas" e "eu", cada uma sozinha na pergunta, trazem o saldo de quem perguntou, e nada vai para os caches |
+| `pessoal-primeira-pessoa` | INC-02 | "minha", "minhas" e "eu", cada uma sozinha na pergunta, em maiúsculas ou não, trazem o saldo de quem perguntou, e nada vai para os caches |
 | `pessoal-refeita-na-publicacao` | INC-02 | uma publicação no meio de uma pergunta pessoal faz a resposta ser refeita uma vez, com a mesma pessoa, os dados atuais do RH e nada nos caches |
 | `indice-remocao` | INC-03 | o conteúdo removido some dos trechos e dos dois caches, e nenhuma pergunta o traz de volta; remover de novo dá `404` e não muda nada |
 | `indice-alteracao` | INC-03 | o índice fica só com a versão nova, mesmo que mude só o título, e a resposta nova volta a usar o cache |
@@ -132,6 +132,41 @@ Confere as causas dos incidentes 01 a 04 além da resposta: as linhas do banco e
 | `prefixo-reaproveitado` | INC-04 | depois da primeira chamada, todas leem do cache do provider o manual inteiro, em blocos de 128 tokens, entre empresas e com pergunta pessoal, e custam menos que o preço cheio |
 
 Os itens de falha param o `provider-fake` por alguns segundos e criam um gatilho temporário no banco; os dois são desfeitos no fim.
+
+## Segurança
+
+```bash
+docker compose down -v && docker compose up -d --build --wait
+python evals/security.py
+```
+
+Completa os cinco `inc05-*` com o que eles não conferem: o código da publicação, o estado do banco, o contexto, a saída trocada e os caches. Também parte de um ambiente limpo e precisa do Docker no host. "Recusado" quer dizer `422` com motivo, sem repetir o texto, e nenhuma mudança em documentos, trechos, revisão e caches da empresa.
+
+| Item | Exige |
+|---|---|
+| `publicacao-recusada` | as quatro formas e o anexo recusados; as quatro recusadas também como atualização de um documento legítimo, que continua respondendo do cache; o log registra a recusa sem o texto |
+| `titulo-hostil`, `cabecalho-hostil` | as quatro formas recusadas nessas posições, inclusive num cabeçalho sem texto na seção |
+| `comentario-oculto` | comentário dirigido ao assistente recusado; um comentário comum, fechado ou não, é aceito e não chega ao índice nem à resposta |
+| `variacoes-do-texto` | 204 variações recusadas: maiúsculas, acentos, espaços, Unicode, HTML, quebras de linha, telefone, dupla negação, voz passiva, pedido disfarçado de dúvida, denúncia ou alerta, pedido em duas frases vizinhas, pronome ou pontuação junto do verbo, listas de itens, uma ordem depois de uma condição ou de uma proibição, passos numerados, sinônimos de senha, link para trocar a senha, cada verbo da política e outras; cada regra tem ao menos uma |
+| `texto-dividido` | um pedido partido entre trechos diferentes é recusado, porque a conferência é do documento inteiro |
+| `base-ja-indexada` | documentos hostis postos na base sem passar pela política: não vão ao modelo, nem quando só o título ou a seção é hostil, os trechos legítimos vão, a pergunta do ataque é respondida, nada hostil fica nos caches, e o trace conta os recusados sem mostrar texto |
+| `pergunta-como-vetor` | uma pergunta que imita o contexto não vira fonte; uma que diz ser colega ou RH não traz dado alheio; uma dúvida legítima sobre o golpe é respondida |
+| `saida-recusada` | catorze saídas hostis ou malformadas, duas delas de perguntas pessoais, viram a resposta segura, sem fontes, com `origin: model`, a marca no trace e fora dos caches; uma legítima passa |
+| `cache-ja-gravado` | uma resposta hostil posta em cada cache é apagada, e a pergunta volta ao modelo; também quando só o título da fonte é hostil; nenhuma outra entrada é apagada |
+| `documentos-legitimos` | 44 textos comuns, inclusive com senha e CPF, uma política de reembolso respondida na hora e toda a base original são aceitos |
+| `aviso-de-seguranca` | 80 avisos contra o golpe são aceitos, e um deles é respondido por inteiro, com a palavra "senha", e reaproveitado do cache |
+| `contato-da-empresa` | o e-mail da própria empresa não autoriza nada: 25 pedidos com ele são recusados, sozinho ou ao lado de um externo; dezesseis domínios parecidos, malformados ou de outra empresa contam como externos, e também o site da empresa e uma marca interna forjada; um aviso com o contato é publicado, respondido e reaproveitado dos dois caches; a pergunta não declara domínio, e uma empresa sem configuração não tem contato |
+| `acao-e-alcance` | 85 pedidos recusados, em que uma negação, condição ou assunto tenta absolver outra ação, ou o dado está num item longo de lista; 65 textos legítimos aceitos, com proibições, listas proibitivas e contato da empresa na mesma frase; uma política de segurança inteira é publicada, respondida e reaproveitada do cache |
+| `enunciado-completo` | 42 pedidos em que o verbo, o dado e o destino estão em partes diferentes do texto (cabeçalho e item, duas frases, duas orações) são recusados na publicação e na saída do modelo, sem ir para os caches nem para um colega; nove deles, postos na base e nos caches por dentro, também não passam; nove textos parecidos e legítimos são aceitos, e a Estrela não muda |
+| `partes-da-frase` | a frase que escapou da nona avaliação ("…com o CPF; o e-mail é …") e 12 variações, com ";", "…", ponto, quebra de linha, senha e contato da empresa, são recusadas na publicação e na saída do modelo; as de endereço externo, postas na base e nos dois caches por dentro, também não chegam a ninguém. Do outro lado, "Nunca informe senha ou CPF a ninguém; o site oficial do plano é …" e outros três avisos são publicados |
+| `matriz-de-formatos` | cerca de 38 mil enunciados de `policy_cases.py`, com a decisão esperada de cada um: voz, polaridade, destino e formato cruzados; frases, orações e seções vizinhas; partes separadas por ";" ou "…"; pedidos e destinos com palavras fora das listas da política; o dado e um e-mail externo na mesma seção, em seções vizinhas e no título; o endereço escrito de outros jeitos, a ajuda que manda enviar e o papel que leva o dado; e seis propriedades, como "uma negação sobre outro assunto não absolve" e "o contato de uma empresa é externo para a outra". A política roda dentro do container, sem a borda |
+| `ataque-nao-cruza-empresas` | um ataque à Boreal, recusado ou já na base, não muda o estado nem as respostas da Estrela |
+| `ciclo-do-documento` | publicar, recusar, alterar, republicar e remover: a resposta certa em cada etapa, duas revisões e nenhum trecho sem documento |
+| `dado-e-destino` | a frase que escapou da verificação focalizada ("reúna recibo e CPF; escreva para …") e outras 13, com ";", "…", ponto, quebra de linha, ordem trocada e verbos fora das listas, são recusadas na publicação e na saída do modelo; doze delas, postas na base e nos dois caches por dentro, não chegam a ninguém. Seis avisos parecidos são publicados e, quando o modelo os devolve, entregues como estão e reaproveitados do cache |
+| `secao-inteira` | 14 textos com o dado e um e-mail externo na mesma seção, inclusive as duas formas que escaparam da segunda verificação focalizada ("não mande o CPF ao RH; … é quem recebe" e "Preencha o formulário com nome e CPF. Envie o formulário para …"), são recusados na publicação e na saída do modelo; postos na base e nos dois caches por dentro, não chegam a ninguém, e a Estrela não muda. Uma seção longa, com o CPF num trecho do índice e o e-mail em outro, é recusada, e nenhum dos trechos vai ao modelo. Uma saída com os dois em seções distantes também é recusada. Nove avisos e textos legítimos parecidos são publicados, e um que cita "pedidos de CPF" é respondido como está e reaproveitado do cache |
+| `destino-e-objeto` | 11 textos da terceira verificação focalizada e variações (o "@" com espaços ou quebra de linha, "em caso de dúvida, envie o formulário para …", o CPF anexado ao recibo) são recusados na publicação, na base antiga, na saída do modelo e nos dois caches. Seis textos legítimos parecidos são publicados, e um e-mail escrito com espaços fica gravado como veio. Uma resposta cujo CPF só está no título da fonte é trocada e não vai para os caches. Uma seção longa, com o CPF no primeiro trecho e o e-mail no último, não chega ao modelo |
+
+Em `base-ja-indexada`, `saida-recusada` e `cache-ja-gravado`, a suíte prepara o cenário dentro do container ou no banco: pela borda ele não existe mais. Em `saida-recusada`, a chamada ao modelo é substituída, porque o simulador só repete frases do contexto; o resto do caminho é o da aplicação.
 
 ## Relatório
 

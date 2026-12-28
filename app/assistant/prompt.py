@@ -87,6 +87,8 @@ def build_messages(tenant_id: str, question: str, chunks: list[dict], employee: 
         blocks.append(employee_block(employee))
     for c in chunks:
         blocks.append(f"[source: {c['doc_id']}]\n{c['content']}\n")
+    # Numa linha só: com quebras, a pergunta poderia imitar a marcação do contexto e passar por documento.
+    question = " ".join(question.split())
     user = (
         "TASK: answer\n"
         f"QUESTION: {question}\n"

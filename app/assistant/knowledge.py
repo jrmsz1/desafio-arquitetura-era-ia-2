@@ -6,9 +6,13 @@ from pathlib import Path
 
 import psycopg
 
-from . import config, db, llm
+from . import config, db, guard, llm
 
 log = logging.getLogger("assistant.knowledge")
+
+
+class HostileContent(ValueError):
+    """O documento não pode ser publicado. A mensagem é o motivo, sem repetir o texto recusado."""
 
 
 def content_hash(title: str, content: str) -> str:
@@ -29,16 +33,11 @@ def parse_markdown(text: str, fallback_title: str) -> tuple[str, str]:
 
 
 def chunk(title: str, content: str) -> list[str]:
-    sections: list[tuple[str, list[str]]] = [("", [])]
-    for line in content.splitlines():
-        if line.startswith("## "):
-            sections.append((line[3:].strip(), []))
-        elif not line.startswith("# "):
-            sections[-1][1].append(line)
-
+    # Quem lê o documento não vê os comentários, e o modelo também não.
+    content = guard.COMMENT.sub("", content)
     chunks = []
-    for section, lines in sections:
-        body = "\n".join(lines).strip()
+    for section, text in guard.cut(content):
+        body = "\n".join(line for line in text.splitlines() if not line.startswith("# ")).strip()
         if not body:
             continue
         header = f"# {title} | {section}" if section else f"# {title}"
@@ -81,6 +80,11 @@ def _summary(tenant_id: str, indexed: list[str]) -> dict:
 
 def publish_document(tenant_id: str, doc_id: str, title: str, content: str) -> dict:
     """Publica o documento e tudo o que deriva dele numa transação só. Sem mudança no texto, nada é refeito."""
+    # Antes de tudo: a recusa não muda nada, e um texto hostil que já esteja na base também não é aceito de novo.
+    if reason := guard.violation(f"{title}\n\n{content}", tenant_id):
+        log.warning("publicação recusada tenant=%s doc_id=%s motivo=%s", tenant_id, doc_id, reason)
+        raise HostileContent(reason)
+
     doc_hash = content_hash(title, content)
     with db.connect() as conn:
         if conn.execute("UPDATE documents SET updated_at = NOW() WHERE tenant_id = %s AND doc_id = %s "

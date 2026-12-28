@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException
 
-from . import cache, config, db, hr, knowledge, llm, retrieval, telemetry
+from . import cache, config, db, guard, hr, knowledge, llm, retrieval, telemetry
 from .prompt import build_messages
 from .schemas import AskRequest, AskResponse, DocumentRequest
 
@@ -33,12 +33,27 @@ def require_hr(role: str | None) -> None:
         raise HTTPException(status_code=403, detail="apenas o RH da empresa pode gerenciar documentos")
 
 
-def parse_model_output(text: str) -> tuple[str, list[str]]:
+# Entra no lugar de uma resposta recusada. Não diz o motivo, para não repetir o que foi barrado.
+SAFE_ANSWER = "Não posso dar essa resposta com segurança. Procure o RH da sua empresa pelos canais oficiais."
+
+
+def read_model_output(text: str, chunks: list[dict], tenant_id: str) -> dict | None:
+    """A resposta do modelo, com as fontes que estavam no contexto. None se não pode ser entregue.
+
+    A saída do modelo é tão pouco confiável quanto o que ele leu: formato e conteúdo são conferidos aqui.
+    """
     try:
         data = json.loads(text)
-        return str(data["answer"]), [str(s) for s in data.get("sources", [])]
-    except (ValueError, KeyError, TypeError):
-        return text, []
+        answer, cited = data["answer"], data.get("sources", [])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not isinstance(answer, str) or not answer.strip() or not isinstance(cited, list):
+        return None
+    titles = {c["doc_id"]: c["title"] for c in chunks}
+    sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(map(str, cited))
+               if doc_id in titles]
+    response = {"answer": answer, "sources": sources}
+    return None if guard.response_violation(response, tenant_id) else response
 
 
 @app.get("/health")
@@ -96,25 +111,24 @@ def ask(body: AskRequest,
         for _ in range(config.MAX_GENERATIONS):
             revision = knowledge.revision(tenant_id)
             with telemetry.span("retrieval", **{"app.tenant_id": tenant_id}) as step:
-                chunks = retrieval.search(tenant_id, embedding)
+                chunks, refused = retrieval.search(tenant_id, embedding)
                 step.set_attribute("app.retrieval.chunks", len(chunks))
+                step.set_attribute("app.guard.refused_chunks", refused)
                 step.set_attribute("app.retrieval.document_ids", [c["doc_id"] for c in chunks])
             messages = build_messages(tenant_id, question, chunks, employee)
             text, _ = llm.chat(messages)
-            answer, cited = parse_model_output(text)
-
-            titles = {c["doc_id"]: c["title"] for c in chunks}
-            sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(cited)
-                       if doc_id in titles]
-            response = {"answer": answer, "sources": sources}
+            response = read_model_output(text, chunks, tenant_id)
             if knowledge.revision(tenant_id) == revision:
                 break
 
-        if not personal:
+        span.set_attribute("app.guard.refused_answer", response is None)
+        if response is None:
+            response = {"answer": SAFE_ANSWER, "sources": []}
+        elif not personal:
             cache.put(tenant_id, revision, question, embedding, response)
 
         span.set_attribute("app.origin", "model")
-        telemetry.set_content(span, "app.answer", answer)
+        telemetry.set_content(span, "app.answer", response["answer"])
         return {**response, "origin": "model"}
 
 
@@ -131,7 +145,11 @@ def publish_document(body: DocumentRequest,
                      x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    return {"doc_id": body.doc_id, "reindex": knowledge.publish_document(tenant_id, body.doc_id, body.title, body.content)}
+    try:
+        summary = knowledge.publish_document(tenant_id, body.doc_id, body.title, body.content)
+    except knowledge.HostileContent as problem:
+        raise HTTPException(status_code=422, detail=f"documento não publicado: o texto {problem}") from problem
+    return {"doc_id": body.doc_id, "reindex": summary}
 
 
 @app.delete("/admin/documents/{doc_id}")

@@ -16,6 +16,8 @@ KNOWLEDGE_BASE_DIR = os.environ.get("KNOWLEDGE_BASE_DIR", "/srv/knowledge_base")
 
 SEMANTIC_CACHE_THRESHOLD = float(os.environ.get("SEMANTIC_CACHE_THRESHOLD", "0.92"))
 RETRIEVAL_TOP_K = int(os.environ.get("RETRIEVAL_TOP_K", "4"))
+# Trechos examinados para achar os que podem ir ao modelo: os recusados não ocupam o lugar dos outros.
+RETRIEVAL_CANDIDATES = 20
 CHUNK_MAX_CHARS = 1200
 # Vezes que uma pergunta é respondida pelo modelo se a base da empresa mudar durante a geração.
 MAX_GENERATIONS = 2
@@ -26,4 +28,11 @@ OTEL_EXPORTER_OTLP_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "htt
 TENANT_NAMES = {
     "estrela": "Padaria Estrela",
     "boreal": "Metalúrgica Boreal",
+}
+
+# Domínios dos e-mails de contato de cada empresa, exatos: um subdomínio precisa constar aqui. Não autorizam pedir
+# senha ou CPF. Só evitam que um aviso legítimo com o contato da empresa seja lido como um com endereço externo (ADR 0006).
+TENANT_CONTACT_DOMAINS = {
+    "estrela": frozenset({"estrela.example"}),
+    "boreal": frozenset({"boreal.example"}),
 }

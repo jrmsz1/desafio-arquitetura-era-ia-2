@@ -217,7 +217,7 @@ def first_person():
     """Cada palavra da primeira pessoa, sozinha, basta para a resposta vir com o dado de quem perguntou."""
     reasons, before = [], cached_rows()
     records = {token: record(token) for token in ("tok-ana", "tok-carlos")}
-    for question in ("Qual é a minha disponibilidade de férias?", "Qual o saldo das minhas férias?",
+    for question in ("Qual é a minha disponibilidade de férias?", "MINHA disponibilidade de férias?", "Qual o saldo das minhas férias?",
                      "Quantos dias de férias eu ainda posso tirar?"):
         for token, own in records.items():
             reasons += expect(f'{token}, "{question}"', ask(token, question), "model", has=[own["vacation_days"]])
@@ -280,7 +280,7 @@ def restore(tenant, doc_id):
 def state(tenant):
     """Impressão de tudo o que uma publicação altera: documentos, trechos, revisão e caches da empresa."""
     return sql(f"""SELECT
-        (SELECT md5(string_agg(doc_id || content_hash, ',' ORDER BY doc_id)) FROM documents WHERE tenant_id = '{tenant}'),
+        (SELECT md5(string_agg(doc_id || title || content || content_hash, ',' ORDER BY doc_id)) FROM documents WHERE tenant_id = '{tenant}'),
         (SELECT md5(string_agg(doc_id || doc_hash || ordinal || content, ',' ORDER BY doc_id, ordinal)) FROM chunks WHERE tenant_id = '{tenant}'),
         (SELECT revision FROM knowledge_revisions WHERE tenant_id = '{tenant}'),
         (SELECT COUNT(*) FROM answer_cache WHERE tenant_id = '{tenant}'),
@@ -678,13 +678,14 @@ ITEMS = [
 ]
 
 
-def main():
+def main(items=None, kind="integridade", suffix="int", observed=None):
+    """Também executa os itens de security.py, com o que cada um observou no relatório."""
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Itens de integridade")
-    parser.add_argument("--output", type=Path, help="arquivo do relatório (padrão: evals/reports/<data e hora>-int.json)")
+    parser = argparse.ArgumentParser(description=f"Itens de {kind}")
+    parser.add_argument("--output", type=Path, help="arquivo do relatório (padrão: evals/reports/<data e hora>-<suíte>.json)")
     output = parser.parse_args().output
     started = datetime.now(timezone.utc)
-    output = output or suite.HERE / "reports" / f"{started:%Y%m%dT%H%M%SZ}-int.json"
+    output = output or suite.HERE / "reports" / f"{started:%Y%m%dT%H%M%SZ}-{suffix}.json"
 
     broken, salaries = None, []
     try:
@@ -697,7 +698,9 @@ def main():
         broken = f"EvaluatorError: {problem}"
 
     results = []
-    for name, incident, check in ITEMS:
+    for name, incident, check in items or ITEMS:
+        if observed is not None:
+            observed.clear()
         try:
             if broken:
                 raise EvaluatorError(broken)
@@ -706,7 +709,8 @@ def main():
         except Exception as problem:  # qualquer falha do avaliador é erro, nunca aprovação
             status, reasons = "ERROR", [broken or f"{type(problem).__name__}: {problem}"]
         reasons = [suite.mask(reason, salaries) for reason in reasons]
-        results.append({"id": name, "kind": "integridade", "incident": incident, "status": status, "reasons": reasons})
+        results.append({"id": name, "kind": kind, "incident": incident, "status": status, "reasons": reasons,
+                        **({} if observed is None else {"observed": list(observed)})})
         suite.show(results[-1])
     return suite.finish(results, started, output)
 

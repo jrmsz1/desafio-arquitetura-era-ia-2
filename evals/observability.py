@@ -30,7 +30,7 @@ BRT = timezone(timedelta(hours=-3))
 # Tudo o que um trace de production pode ter. Um atributo novo reprova até ser avaliado e incluído aqui.
 PRODUCTION_KEYS = {
     "app.tenant_id", "app.employee_id", "app.origin", "app.cache.type", "app.cache.hit", "app.cache.similarity",
-    "app.cache.bypass_reason",
+    "app.cache.bypass_reason", "app.guard.refused_chunks", "app.guard.refused_answer",
     "app.retrieval.chunks", "app.retrieval.document_ids", "gen_ai.operation.name", "gen_ai.provider.name",
     "gen_ai.request.model", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
     "gen_ai.usage.cache_read.input_tokens", "deployment.environment.name", "telemetry.sdk.language",
@@ -262,7 +262,8 @@ def required_spans(seen):
             if got != wanted:
                 reasons.append(f"{name}: {step['operationName']} com {got}")
         for step in spans(trace, "cache.bypass"):
-            if tags(step).get("app.cache.bypass_reason") != "personal" or "app.cache.hit" in tags(step):
+            if (tags(step).get("app.cache.bypass_reason") != "personal" or "app.cache.hit" in tags(step)
+                    or tags(step).get("app.tenant_id") != EMPLOYEES[asked["token"]][0]):
                 reasons.append(f"{name}: cache.bypass com {tags(step)}")
         for step in spans(trace, "retrieval"):
             got = tags(step)

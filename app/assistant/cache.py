@@ -1,6 +1,7 @@
 """Cache de respostas: exato (chave pela pergunta) e semântico (pgvector).
 
-Cada empresa só vê as próprias entradas, e só as calculadas na revisão atual da base dela.
+Cada empresa só vê as próprias entradas, e só as calculadas na revisão atual da base dela. Uma entrada que a política
+de conteúdo recusa é apagada em vez de servida: pode ter sido gravada antes de a política existir.
 """
 
 import hashlib
@@ -8,7 +9,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import config, db
+from . import config, db, guard
 
 
 def normalize(question: str) -> str:
@@ -23,6 +24,9 @@ def get_exact(tenant_id: str, revision: int, question: str) -> dict | None:
     with db.connect() as conn:
         row = conn.execute("SELECT response FROM answer_cache WHERE tenant_id = %s AND revision = %s AND cache_key = %s",
                            (tenant_id, revision, exact_key(question))).fetchone()
+        if row and guard.response_violation(row[0], tenant_id):
+            conn.execute("DELETE FROM answer_cache WHERE tenant_id = %s AND cache_key = %s", (tenant_id, exact_key(question)))
+            return None
     return row[0] if row else None
 
 
@@ -30,13 +34,16 @@ def get_semantic(tenant_id: str, revision: int, embedding: list[float]) -> tuple
     vector = db.vector_literal(embedding)
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT response, 1 - (embedding <=> %s::vector) AS similarity FROM semantic_cache "
+            "SELECT id, response, 1 - (embedding <=> %s::vector) AS similarity FROM semantic_cache "
             "WHERE tenant_id = %s AND revision = %s ORDER BY embedding <=> %s::vector LIMIT 1",
             (vector, tenant_id, revision, vector),
         ).fetchone()
-    if row and row[1] >= config.SEMANTIC_CACHE_THRESHOLD:
-        return row[0], float(row[1])
-    return None
+        if not row or row[2] < config.SEMANTIC_CACHE_THRESHOLD:
+            return None
+        if guard.response_violation(row[1], tenant_id):
+            conn.execute("DELETE FROM semantic_cache WHERE id = %s", (row[0],))
+            return None
+    return row[1], float(row[2])
 
 
 def put(tenant_id: str, revision: int, question: str, embedding: list[float], response: dict) -> bool:
