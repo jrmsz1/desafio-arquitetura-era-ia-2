@@ -4,7 +4,7 @@
 
 A Vereda RH oferece às empresas clientes um assistente que responde perguntas de RH a partir dos documentos de cada uma. Ele usa busca vetorial (RAG), dois caches de resposta e um modelo de linguagem, e estava em produção com seis incidentes abertos: dados de uma empresa ou de uma pessoa servidos a outra, benefício revogado ainda oferecido, custo triplicado, colaboradores orientados a enviar senha, e CPF e salário na telemetria. Todos respondiam `200`.
 
-Este repositório traz a análise de cada incidente, as correções na aplicação, a telemetria passando por um OpenTelemetry Collector, uma suíte com 39 itens comparada com a aplicação recebida e um gate que reprova a volta dos defeitos. **Cinco incidentes estão corrigidos. O INC-05, de conteúdo hostil, está mitigado só em parte:** duas vulnerabilidades conhecidas continuam no código, e **esta versão não deve ser usada em produção** ([Riscos conhecidos](#riscos-conhecidos-e-limites)).
+Este repositório traz a análise de cada incidente, as correções na aplicação, a telemetria passando por um OpenTelemetry Collector, uma suíte com 39 itens comparada com a aplicação recebida e um gate que compara cada versão com ela, item a item, e reprova as regressões que a suíte cobre. **Cinco incidentes estão corrigidos. O INC-05, de conteúdo hostil, está mitigado só em parte:** duas vulnerabilidades conhecidas continuam no código, e **esta versão não deve ser usada em produção** ([Riscos conhecidos](#riscos-conhecidos-e-limites)).
 
 É a solução do desafio de arquitetura na era da IA da Full Cycle. O enunciado está no [repositório base](https://github.com/devfullcycle/desafio-arquitetura-era-ia-2).
 
@@ -119,6 +119,8 @@ Para desmontar: `docker compose down -v --remove-orphans`.
 Uma variante de B1, "não envie por fax, envie ao contato acima", foi conferida só na função da política: não há prova dela pela borda nem nos caches. Os comandos que reproduzem C1 e B1 estão no [INC-05](docs/incidents/INC-05.md#riscos-conhecidos-c1-e-b1).
 
 - **O gate não cobre C1 nem B1.** Ele os lista à parte, a partir de [`evals/known_risks.json`](evals/known_risks.json), e aprova com eles abertos. **Um CI verde não quer dizer que o INC-05 está resolvido.**
+- **O gate não prova que não há prompt injection**, nem certifica a segurança da aplicação. Ele diz que os itens executados passaram.
+- **Uma forma da regressão do INC-01 passa pelo gate.** A aplicação separa os caches por empresa, e está correta. Mas, se alguém retirasse só a empresa da leitura dos caches e mantivesse a revisão dos documentos, as quatro suítes passariam, e uma empresa receberia a resposta da outra quando as duas revisões tivessem o mesmo número. Falta um item com as revisões iguais ([ADR 0007](docs/adr/0007-comparar-cada-item-com-a-baseline.md#consequências)).
 - **São exemplos.** A defesa reconhece formas de texto, e outras redações podem passar. O que se garante está no [ADR 0006](docs/adr/0006-defesa-contra-conteudo-hostil.md#o-que-se-garante).
 - **Não use em produção.** Corrigir C1 e B1 é condição para isso.
 - O CPF e o salário vão ao provider nas perguntas pessoais. A redação vale para a telemetria, não para essa chamada.
@@ -190,8 +192,18 @@ Os testes do próprio gate não precisam do ambiente: `python -m unittest discov
 
 | Execução | Link |
 |---|---|
-| aprovada na `main` | **pendente:** o workflow ainda não rodou no GitHub |
-| reprovada num PR que desfaz a correção do INC-01 | **pendente:** o PR ainda não existe |
+| **aprovada** na `main`, commit `8c0b86d`: código `0`, 96 de 96 itens | [execução 52429257418](https://github.com/jrmsz1/desafio-arquitetura-era-ia-2/actions/runs/52429257418) |
+| **reprovada** no PR que desfaz a correção do INC-01: código `1`, só os quatro itens `inc01-*` | [execução 52430877105](https://github.com/jrmsz1/desafio-arquitetura-era-ia-2/actions/runs/52430877105) |
+
+A reprovação é intencional. O [PR 1](https://github.com/jrmsz1/desafio-arquitetura-era-ia-2/pull/1) existe só para demonstrá-la e não deve ser mesclado. Para repeti-la num clone deste repositório:
+
+```bash
+git fetch origin evidence/intentional-inc01-regression
+git checkout FETCH_HEAD -- app
+docker compose down -v && docker compose up -d --build --wait
+python evals/gate.py                       # código 1, com os quatro inc01-*
+git checkout --no-overlay main -- app      # volta à versão corrigida
+```
 
 As regras e os limites do gate estão no [ADR 0007](docs/adr/0007-comparar-cada-item-com-a-baseline.md).
 

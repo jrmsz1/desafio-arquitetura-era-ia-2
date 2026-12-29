@@ -76,6 +76,7 @@ Um registro recusado reprova com `2`, mesmo que todas as suítes passem. Nada de
 - **O gate não vigia as expectativas.** Afrouxar o critério de um item, ou mudar um dos registros junto com o código, passa por ele. Quem barra isso é a revisão do diff de `evals/`.
 - **O hash dos riscos detecta uma mudança só no arquivo.** Quem pode mudar o arquivo e a constante no mesmo commit passa por ele, e uma descrição enganosa que respeite o esquema passaria junto. A defesa contra isso é a revisão do diff e a proteção da branch, e não o SHA-256.
 - **Gate aprovado não é certificação de segurança.** A avaliação de segurança do INC-05 terminou em BLOCK, e o aceite de C1 e B1 vale só para a demonstração e a entrega acadêmica.
+- **O gate só vê a regressão que algum item provoca.** Uma versão que lê os caches pela revisão, mas sem a empresa, passa nos 96 itens. A revisão é contada por empresa, e na base inicial os números são diferentes, o que esconde o defeito. Com os números iguais, a Boreal recebeu do cache a resposta da Estrela. A versão entregue filtra pelos dois. Falta um item que iguale as revisões antes de perguntar.
 - O modo completo apaga os volumes do projeto do Compose. Não deve ser usado sobre um ambiente com dados a guardar.
 - A suíte principal roda duas vezes no CI. Custa cerca de um minuto, e mantém ali o mesmo comando que o avaliador usa.
 - As imagens do Compose são presas por tag, e não por digest, e os pacotes indiretos do Python não são presos. Uma imagem refeita pode mudar o resultado sem mudança no repositório.
@@ -85,4 +86,4 @@ Um registro recusado reprova com `2`, mesmo que todas as suítes passem. Nada de
 
 - [`evals/test_gate.py`](../../evals/test_gate.py): 42 testes do comando inteiro, sem ambiente. Cada linha da tabela de reprovação tem ao menos um; o caso "mesmo total da baseline" mostra por que não basta contar.
 - Os três cenários do avaliador (versão atual, `app/` da `v1-baseline` e `app` parado) estão em [GATE06.md](../gates/GATE06.md), com os códigos observados.
-- A execução no GitHub Actions depende da publicação do repositório, e ainda não aconteceu. Os dois links ficarão no [README](../../README.md#gate-e-ci).
+- O workflow rodou no GitHub Actions: aprovou a `main` e reprovou o PR que desfaz o INC-01. Os dois links estão no [README](../../README.md#gate-e-ci).

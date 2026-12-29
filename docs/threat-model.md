@@ -100,6 +100,7 @@ A borda (`edge`), a aplicação FastAPI, o Postgres com pgvector (documentos, tr
   - **Windows, com Docker Desktop:** as execuções do GATE01 ao GATE05, e parte das do [GATE06](gates/GATE06.md).
   - **Linux, em parte:** no [GATE02](gates/GATE02.md#limites), só a carga dos itens da suíte e o caminho de erro.
   - **Linux, por inteiro:** no GATE06, em contêineres com Python 3.12, uma avaliação independente rodou as quatro suítes, com 96 de 96 itens aprovados. Também em Linux, o gate reprovou a aplicação da `v1-baseline`, a aplicação parada, o INC-01 desfeito e relatórios inválidos.
-  - **Não verificado:** GitHub Actions, que ainda não foi executado, outros sistemas, produção, carga real e outro modelo.
+  - **GitHub Actions:** o workflow aprovou a `main`, com os mesmos 96 itens, e reprovou um PR que desfaz o INC-01. Os links estão no [README](../README.md#gate-e-ci).
+  - **Não verificado:** outros sistemas, produção, carga real e outro modelo.
 
   **Os 96 itens não incluem C1 nem B1**, que continuam abertos.
