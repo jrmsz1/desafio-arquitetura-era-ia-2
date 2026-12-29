@@ -13,6 +13,7 @@ Saída: 0 aprovado; 1 reprovado por algum item; 2 reprovado porque algo não pô
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -25,6 +26,16 @@ BASELINE = HERE / "baselines" / "v1-baseline.json"
 BASELINE_SHA256 = "6de80909a7166f60e38bb4f5f57fb95dcc55bf5d011e09a05e92c556b7efb02f"
 REQUIRED = HERE / "required_items.json"
 RISKS = HERE / "known_risks.json"
+# O registro aprovado. Mudar o arquivo sem mudar esta linha reprova o gate. O hash não protege de quem muda os dois:
+# isso aparece no diff, e é a revisão que decide.
+RISKS_SHA256 = "9e2824fed46afa7509222679fb0d808fb350d67431a9bdf5a2b979aa89db7b9a"
+REGISTRY_FIELDS = ("about", "decision", "risks")
+RISK_FIELDS = ("id", "incident", "status", "summary", "impact", "evidence", "reproduction", "waiver")
+# C1 e B1 estão abertos, e o aceite tem limite. Vale mesmo que o hash acima seja trocado junto com o arquivo.
+OPEN_RISKS = ("C1", "B1")
+RISK_CONTRACT = {"incident": "INC-05", "status": "KNOWN_VULNERABILITY_WAIVED",
+                 "waiver": "só demonstração e entrega acadêmica; proibido em produção"}
+RISK_NAME = re.compile(rf"(?<![a-z0-9])({'|'.join(OPEN_RISKS)})(?![a-z0-9])", re.IGNORECASE)
 
 MAIN = "run"
 EXTRA = ("observability", "integrity", "security")
@@ -91,16 +102,44 @@ def load_required():
     return required
 
 
+def plain(value):
+    """Texto de uma linha só, sem caracteres de controle nem invisíveis."""
+    return isinstance(value, str) and bool(value.strip()) and value.isprintable()
+
+
+def no_repeats(pairs):
+    """Um objeto JSON sem campos repetidos: o `json` ficaria com o último, e quem lê o arquivo pode ver o primeiro."""
+    if len(dict(pairs)) != len(pairs):
+        raise Invalid("riscos conhecidos: um campo se repete")
+    return dict(pairs)
+
+
 def load_risks():
-    registry = read(RISKS, "riscos conhecidos")
-    risks = registry.get("risks") if isinstance(registry, dict) else None
-    fields = ("id", "incident", "status", "summary", "impact", "evidence", "reproduction", "waiver")
-    if not isinstance(risks, list) or not all(isinstance(r, dict) and all(r.get(f) for f in fields) for r in risks):
-        raise Invalid("riscos conhecidos: o registro está incompleto")
-    missing = {"C1", "B1"} - {risk["id"] for risk in risks}
-    if missing:
-        raise Invalid(f"riscos conhecidos: falta {', '.join(sorted(missing))}")
-    return risks
+    """Os riscos conhecidos, só com os campos previstos. As mensagens não repetem o conteúdo recusado."""
+    try:
+        content = RISKS.read_bytes().replace(b"\r\n", b"\n")  # como na baseline
+    except OSError as error:
+        raise Invalid(f"riscos conhecidos: não pôde ser lido ({type(error).__name__})") from error
+    if hashlib.sha256(content).hexdigest() != RISKS_SHA256:
+        raise Invalid("riscos conhecidos: o arquivo não é o aprovado")
+    try:
+        registry = json.loads(content, object_pairs_hook=no_repeats)
+    except ValueError as error:
+        raise Invalid("riscos conhecidos: não é um JSON válido") from error
+    if not isinstance(registry, dict) or set(registry) != set(REGISTRY_FIELDS) or not isinstance(registry["risks"], list):
+        raise Invalid("riscos conhecidos: o registro não tem os campos previstos")
+    risks = registry["risks"]
+    if not all(isinstance(risk, dict) and set(risk) == set(RISK_FIELDS) for risk in risks):
+        raise Invalid("riscos conhecidos: um risco não tem os campos previstos")
+    if not all(map(plain, [registry["about"], registry["decision"], *(value for risk in risks for value in risk.values())])):
+        raise Invalid("riscos conhecidos: um campo não é texto de uma linha")
+    if sorted(risk["id"] for risk in risks) != sorted(OPEN_RISKS):
+        raise Invalid(f"riscos conhecidos: o registro tem de trazer {' e '.join(OPEN_RISKS)}, uma vez cada")
+    for risk in risks:
+        for field, expected in RISK_CONTRACT.items():
+            if risk[field] != expected:
+                raise Invalid(f"riscos conhecidos: {risk['id']} está aberto, e o campo {field} do registro diz outra coisa")
+    return [{field: risk[field] for field in RISK_FIELDS} for risk in risks]
 
 
 def compare(suite, before, now):
@@ -152,6 +191,8 @@ def run_suite(suite, output):
     if not output.exists():
         raise Invalid(f"{suite}.py: terminou com código {code} e sem relatório")
     now = index(read(output, f"relatório de {suite}.py"), f"relatório de {suite}.py")
+    if any(RISK_NAME.search(f"{name} {item.get('incident')}") for name, item in now.items()):
+        raise Invalid(f"{suite}.py: {' e '.join(OPEN_RISKS)} são riscos conhecidos, e não itens de suíte")
     if code != max(EXIT_CODES[item["status"]] for item in now.values()):
         raise Invalid(f"{suite}.py: o código de saída {code} não combina com o relatório")
     return now
@@ -178,6 +219,11 @@ def evaluate(complete, folder):
     return rows, problems, risks
 
 
+def one_line(text):
+    """O texto numa linha só: um motivo ou id com quebra de linha não pode parecer outra linha do relatório."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def render(report):
     lines = []
     for row in report["items"]:
@@ -193,12 +239,15 @@ def render(report):
         lines.append(f"  {suite}.py: {count['approved']} de {count['total']} itens aprovados")
     lines += ["", "Riscos conhecidos, fora do veredito. Não foram executados, e não são PASS:"]
     for risk in report["known_risks"]:
-        lines.append(f"  {risk['id']} ({risk['incident']}) {risk['status']}: {risk['summary']}")
+        lines.append(f"  {risk['id']} ({risk['incident']}) {risk['status']}")
+        lines.append(f"     descrição: {risk['summary']}")
         lines.append(f"     {risk['waiver']}. Reprodução: {risk['reproduction']}")
+    if not report["known_risks"]:
+        lines.append("  o registro não é válido. C1 e B1 continuam abertos")
     lines += ["", f"gate: {report['verdict']} ({report['summary']})"]
     if report["exit_code"] == 0:
         lines.append("Vale para os itens acima. O INC-05 continua parcialmente mitigado: C1 e B1 estão abertos.")
-    return "\n".join(lines) + "\n"
+    return "\n".join(map(one_line, lines)) + "\n"
 
 
 def judge(rows, problems, risks, started, complete):

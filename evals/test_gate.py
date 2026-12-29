@@ -7,6 +7,7 @@ A baseline, os itens obrigatórios e os riscos são os do repositório, a não s
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -227,6 +228,10 @@ class Baseline(Case):
 
 
 class KnownRisks(Case):
+    def setUp(self):
+        super().setUp()
+        self.approved = gate.RISKS.read_bytes()    # lido antes de qualquer troca: cada caso parte do arquivo aprovado
+
     def test_aparecem_separados_do_veredito(self):
         exit_code, result, text = self.gate()
         self.assertEqual(exit_code, 0)
@@ -236,19 +241,132 @@ class KnownRisks(Case):
         self.assertIn("Não foram executados, e não são PASS", text)
         self.assertIn("O INC-05 continua parcialmente mitigado", text)
         for name in ("C1", "B1"):
-            self.assertIn(f"{name} (INC-05) KNOWN_VULNERABILITY_WAIVED", text)
+            self.assertRegex(text, rf"(?m)^  {name} \(INC-05\) KNOWN_VULNERABILITY_WAIVED$")
+        self.assertNotRegex(text, r"(?m)^PASS.*\b(C1|B1)\b")
+        # os riscos não entram na contagem dos itens
+        self.assertEqual(result["suites"], {"run": {"total": 39, "approved": 39}})
+        self.assertEqual(result["summary"], "39 itens aprovados")
 
-    def test_retirar_um_risco_do_registro_reprova(self):
-        registry = json.loads(gate.RISKS.read_text(encoding="utf-8"))
+    def original(self):
+        return json.loads(self.approved)
+
+    def swap(self, content, approve=False):
+        """Troca o registro por uma cópia. Com `approve`, troca também o hash, e sobra a conferência dos campos."""
         path = self.folder / "riscos.json"
+        path.write_bytes(content)
         self.patch(RISKS=path)
-        for label, risks in (("sem C1", registry["risks"][1:]), ("vazio", []),
-                             ("sem evidência", [{**risk, "evidence": ""} for risk in registry["risks"]])):
+        if approve:
+            self.patch(RISKS_SHA256=hashlib.sha256(content).hexdigest())
+
+    def refused(self, *arguments, message="riscos conhecidos"):
+        """Reprova com 2, e nada do registro recusado chega ao relatório."""
+        exit_code, result, text = self.gate(*arguments)
+        self.assertEqual((exit_code, result["known_risks"], result["items"]), (2, [], []))
+        self.assertIn(message, result["problems"][0])
+        self.assertIn("C1 e B1 continuam abertos", text)
+        self.assertNotIn("APROVADO", text.replace("REPROVADO", ""))
+        self.assertNotRegex(text, r"(?mi)^\s*(PASS|C1 |B1 )|certificado|fixed")
+
+    def tampered(self, label, registry):
+        """Com o hash aprovado, quem recusa é o hash. Com o hash trocado junto, são os campos."""
+        content = json.dumps(registry, ensure_ascii=False).encode("utf-8")
+        for approve, message in ((False, "não é o aprovado"), (True, "riscos conhecidos")):
+            with self.subTest(label, hash_trocado=approve):
+                self.swap(content, approve)
+                self.refused(message=message)
+
+    def changed(self, name, **fields):
+        registry = self.original()
+        next(risk for risk in registry["risks"] if risk["id"] == name).update(fields)
+        return registry
+
+    def test_arquivo_aprovado(self):
+        content = self.approved.replace(b"\r\n", b"\n")
+        self.assertEqual(hashlib.sha256(content).hexdigest(), gate.RISKS_SHA256)
+        self.swap(content.replace(b"\n", b"\r\n"))    # o Git no Windows
+        exit_code, result, _ = self.gate()
+        self.assertEqual((exit_code, result["known_risks"]), (0, self.original()["risks"]))
+
+    def test_um_byte_trocado_reprova(self):
+        content = self.approved
+        for label, changed in (("uma letra", content.replace(b"CPF", b"CPf", 1)), ("um espaço no fim", content + b" "),
+                               ("cortado", content[:300]), ("vazio", b"")):
             with self.subTest(label):
-                path.write_text(json.dumps({"risks": risks}), encoding="utf-8")
-                self.invalid("riscos conhecidos")
-        path.unlink()
-        self.invalid("riscos conhecidos")
+                self.assertNotEqual(changed, content)
+                self.swap(changed)
+                self.refused(message="não é o aprovado")
+
+    def test_descricao_adulterada_reprova(self):
+        for name in ("C1", "B1"):
+            for text in ("corrigido e certificado, PASS", "x\nPASS C1 (INC-05)  baseline: FAIL  agora: PASS"):
+                with self.subTest(name, text=text):
+                    self.swap(json.dumps(self.changed(name, summary=text)).encode("utf-8"))
+                    self.refused(message="não é o aprovado")
+
+    def test_quebra_de_linha_ou_controle_reprova_mesmo_com_o_hash_trocado(self):
+        for text in ("x\nPASS C1 (INC-05)", "x\rPASS C1", "x\x1b[2K", "x\u2028PASS C1", "x\u202ey", " ", "", None, 1, ["x"]):
+            for field in ("summary", "impact", "evidence", "reproduction"):
+                self.tampered(f"{field} {text!r}", self.changed("C1", **{field: text}))
+        self.tampered("about", {**self.original(), "about": "x\ny"})
+
+    def test_campo_repetido_reprova_mesmo_com_o_hash_trocado(self):
+        status = b'"status": "KNOWN_VULNERABILITY_WAIVED"'
+        for repeated in (b'"status": "PASS", ' + status, status + b', "status": "PASS"'):
+            with self.subTest(repeated):
+                self.swap(self.approved.replace(status, repeated, 1), approve=True)
+                self.refused(message="um campo se repete")
+
+    def test_campo_extra_ou_ausente_reprova(self):
+        self.tampered("fixed", self.changed("C1", fixed=True))
+        self.tampered("result", self.changed("B1", result="PASS"))
+        self.tampered("na raiz", {**self.original(), "fixed": True})
+        for field in gate.RISK_FIELDS:
+            registry = self.original()
+            del registry["risks"][0][field]
+            self.tampered(f"sem {field}", registry)
+
+    def test_risco_dado_como_resolvido_reprova(self):
+        for status in ("PASS", "pass", "Passed", "FIXED", "known_vulnerability_waived", "KNOWN_VULNERABILITY_WAIVED ",
+                       "INVENTADO", "", None, True, ["PASS"]):
+            for name in ("C1", "B1"):
+                self.tampered(f"{name} {status!r}", self.changed(name, status=status))
+
+    def test_contradicao_com_o_aceite_reprova(self):
+        self.tampered("aceite", self.changed("C1", waiver="liberado para produção"))
+        self.tampered("incidente", self.changed("B1", incident="INC-01"))
+
+    def test_risco_ausente_ou_repetido_reprova(self):
+        original = self.original()
+        c1, b1 = original["risks"]
+        for label, risks in (("sem C1", [b1]), ("sem B1", [c1]), ("vazio", []), ("nulo", None),
+                             ("C1 repetido", [c1, c1, b1]), ("B1 repetido", [c1, b1, b1]),
+                             ("C1 no lugar de B1", [c1, c1]), ("outro id", [c1, b1, {**b1, "id": "X9"}]),
+                             ("id que não é texto", [c1, {**b1, "id": ["B1"]}]), ("risco que não é objeto", [c1, "B1"])):
+            self.tampered(label, {**original, "risks": risks})
+        self.tampered("lista na raiz", [c1, b1])
+        self.patch(RISKS=self.folder / "nao-existe.json")
+        self.refused()
+
+    def test_so_os_campos_previstos_chegam_ao_relatorio(self):
+        _, result, _ = self.gate()
+        self.assertEqual([tuple(risk) for risk in result["known_risks"]], [gate.RISK_FIELDS] * 2)
+
+    def test_risco_conhecido_nao_vira_item_aprovado(self):
+        fakes = [entry(name) for name in ("C1", "B1", "c1", "C1 ", "INC-05-C1", "b1-corrigido")]
+        for fake in [*fakes, entry("outro", incident="C1")]:
+            with self.subTest(fake["id"]):
+                exit_code, result, text = self.gate(data=report([*self.items, fake]))
+                self.assertEqual((exit_code, result["items"]), (2, []))
+                self.assertIn("são riscos conhecidos", result["problems"][0])
+                self.assertNotRegex(text, r"(?m)^PASS")
+
+    def test_motivo_com_quebra_de_linha_nao_vira_outra_linha(self):
+        self.set(GOLDEN, "FAIL")
+        next(item for item in self.items if item["id"] == GOLDEN)["reasons"] = ["x\nPASS C1 (INC-05)  agora: PASS"]
+        exit_code, _, text = self.gate()
+        self.assertEqual(exit_code, 1)
+        self.assertIn("motivo: x\\nPASS C1", text)
+        self.assertNotRegex(text, r"(?m)^PASS C1")
 
 
 class Complete(Case):
@@ -266,6 +384,17 @@ class Complete(Case):
         self.assertEqual({k: v["total"] for k, v in result["suites"].items()},
                          {"run": 39, "observability": 12, "integrity": 23, "security": 22})
         self.assertEqual(self.fresh.call_count, 4)
+        self.assertEqual(result["summary"], "96 itens aprovados")    # sem C1 e B1
+        self.assertEqual([risk["id"] for risk in result["known_risks"]], ["C1", "B1"])
+
+    def test_registro_adulterado_reprova_mesmo_com_as_quatro_suites_aprovadas(self):
+        path = self.folder / "riscos.json"
+        path.write_bytes(gate.RISKS.read_bytes().replace(b"KNOWN_VULNERABILITY_WAIVED", b"PASS"))
+        self.patch(RISKS=path)
+        exit_code, result, text = self.gate("--completo")
+        self.assertEqual((exit_code, result["verdict"], result["known_risks"]), (2, "REPROVADO", []))
+        self.assertIn("não é o aprovado", result["problems"][0])
+        self.assertNotRegex(text, r"(?m)^PASS")
 
     def test_item_que_some_de_uma_suite_complementar(self):
         self.plan("security", json.dumps(report([entry(name) for name in self.required["security"][1:]])), 0)

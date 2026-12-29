@@ -96,4 +96,10 @@ A borda (`edge`), a aplicação FastAPI, o Postgres com pgvector (documentos, tr
 - **Modelo simulado.** Ele só repete frases do contexto. A conferência da resposta foi testada com saídas trocadas dentro da aplicação, e não com um modelo que as produzisse.
 - **Pergunta em andamento durante uma mudança.** Pode receber a base anterior uma vez, sem ir para o cache ([ADR 0004](adr/0004-publicar-documento-indice-e-caches-numa-transacao.md)).
 - **Quem publica.** Um RH mal-intencionado ou com a conta tomada pode publicar informação falsa. Não há trilha de auditoria além do log da aplicação.
-- **Ambiente.** Tudo foi verificado em Docker Desktop no Windows, contra simuladores. Nada foi testado em produção, em carga real ou com outro modelo.
+- **Ambiente.** Tudo foi verificado contra simuladores:
+  - **Windows, com Docker Desktop:** as execuções do GATE01 ao GATE05, e parte das do [GATE06](gates/GATE06.md).
+  - **Linux, em parte:** no [GATE02](gates/GATE02.md#limites), só a carga dos itens da suíte e o caminho de erro.
+  - **Linux, por inteiro:** no GATE06, em contêineres com Python 3.12, uma avaliação independente rodou as quatro suítes, com 96 de 96 itens aprovados. Também em Linux, o gate reprovou a aplicação da `v1-baseline`, a aplicação parada, o INC-01 desfeito e relatórios inválidos.
+  - **Não verificado:** GitHub Actions, que ainda não foi executado, outros sistemas, produção, carga real e outro modelo.
+
+  **Os 96 itens não incluem C1 nem B1**, que continuam abertos.
